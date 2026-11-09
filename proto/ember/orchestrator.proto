@@ -1,0 +1,60 @@
+syntax = "proto3";
+package ember.orchestrator.v1;
+
+service Orchestrator {
+	rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse) {}
+	rpc RecoverNode(RecoverNodeRequest) returns (RecoverNodeResponse) {}
+	rpc GetNodeStatus(GetNodeStatusRequest) returns (GetNodeStatusResponse) {}
+	rpc ListNodes(ListNodesRequest) returns (ListNodesResponse) {}
+	rpc DeleteNode(DeleteNodeRequest) returns (DeleteNodeResponse) {}
+}
+
+enum NodePhase {
+	NODE_PHASE_UNSPECIFIED = 0;
+	NODE_PHASE_PROVISIONING = 1;
+	NODE_PHASE_RUNNING = 2;
+	NODE_PHASE_STOPPED = 3;
+	NODE_PHASE_FAILED = 4;
+	NODE_PHASE_DELETING = 5;
+}
+
+message NodeSummary {
+	string node_id = 1;
+	NodePhase phase = 2;
+	string created_at = 3;
+}
+
+message RegisterNodeRequest {}
+
+message RegisterNodeResponse {
+	string node_id = 1;
+	string mnemonic = 2;
+}
+
+message RecoverNodeRequest {
+	string mnemonic = 1;
+}
+
+message RecoverNodeResponse {
+	string node_id = 1;
+}
+
+message GetNodeStatusRequest {
+	string node_id = 1;
+}
+
+message GetNodeStatusResponse {
+	NodeSummary node = 1;
+}
+
+message ListNodesRequest {}
+
+message ListNodesResponse {
+	repeated NodeSummary nodes = 1;
+}
+
+message DeleteNodeRequest {
+	string node_id = 1;
+}
+
+message DeleteNodeResponse {}

@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/proto",
+    "crates/domain",
+    "crates/orchestrator",
+    "crates/server",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+tonic = "0.14"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+prost = "0.14"
+tokio = { version = "1", features = ["full"] }
