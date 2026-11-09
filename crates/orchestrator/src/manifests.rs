@@ -1,0 +1,250 @@
+use std::collections::BTreeMap;
+
+use k8s_openapi::api::apps::v1::{StatefulSet, StatefulSetSpec};
+use k8s_openapi::api::core::v1::{
+    Container, ContainerPort, EnvVar, EnvVarSource, PersistentVolumeClaim,
+    PersistentVolumeClaimSpec, PodSpec, PodTemplateSpec, Probe, Secret, SecretKeySelector,
+    SecretVolumeSource, Service, ServicePort, ServiceSpec, TCPSocketAction, Volume, VolumeMount,
+    VolumeResourceRequirements,
+};
+use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta};
+use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
+use k8s_openapi::ByteString;
+
+use crate::spec::NodeDeploymentSpec;
+
+#[cfg(test)]
+#[path = "manifests_tests.rs"]
+mod tests;
+
+pub const GRPC_PORT: i32 = 9736;
+pub const P2P_PORT: i32 = 9735;
+pub const LIGHTNING_DATA_DIR: &str = "/root/.lightning";
+pub const DATA_VOLUME_NAME: &str = "data";
+const CERTS_MOUNT_PATH: &str = "/certs";
+
+pub fn resource_name(node_id: &str) -> String {
+    format!("cln-{node_id}")
+}
+
+pub fn secret_name(node_id: &str) -> String {
+    format!("cln-{node_id}-certs")
+}
+
+/// Name k8s assigns the PVC created from `volumeClaimTemplates` for a
+/// single-replica StatefulSet: `<template-name>-<statefulset-name>-0`.
+pub fn pvc_name(node_id: &str) -> String {
+    format!("{DATA_VOLUME_NAME}-{}-0", resource_name(node_id))
+}
+
+fn labels(node_id: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("app.kubernetes.io/name".to_string(), "cln".to_string()),
+        ("ember.dev/node-id".to_string(), node_id.to_string()),
+    ])
+}
+
+pub fn build_certs_secret(spec: &NodeDeploymentSpec) -> Secret {
+    Secret {
+        metadata: ObjectMeta {
+            name: Some(secret_name(&spec.node_id)),
+            namespace: Some(spec.namespace.clone()),
+            labels: Some(labels(&spec.node_id)),
+            ..Default::default()
+        },
+        data: Some(BTreeMap::from([
+            ("ca.pem".to_string(), ByteString(spec.certs.ca_pem.clone())),
+            (
+                "ca-key.pem".to_string(),
+                ByteString(spec.certs.ca_key_pem.clone()),
+            ),
+            (
+                "server.pem".to_string(),
+                ByteString(spec.certs.server_pem.clone()),
+            ),
+            (
+                "server-key.pem".to_string(),
+                ByteString(spec.certs.server_key_pem.clone()),
+            ),
+        ])),
+        ..Default::default()
+    }
+}
+
+pub fn build_service(spec: &NodeDeploymentSpec) -> Service {
+    Service {
+        metadata: ObjectMeta {
+            name: Some(resource_name(&spec.node_id)),
+            namespace: Some(spec.namespace.clone()),
+            labels: Some(labels(&spec.node_id)),
+            ..Default::default()
+        },
+        spec: Some(ServiceSpec {
+            selector: Some(labels(&spec.node_id)),
+            ports: Some(vec![ServicePort {
+                name: Some("grpc".to_string()),
+                port: GRPC_PORT,
+                target_port: Some(IntOrString::Int(GRPC_PORT)),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn bitcoind_env_var(name: &str, secret_key: &str, secret_name: &str) -> EnvVar {
+    EnvVar {
+        name: name.to_string(),
+        value_from: Some(EnvVarSource {
+            secret_key_ref: Some(SecretKeySelector {
+                name: secret_name.to_string(),
+                key: secret_key.to_string(),
+                optional: Some(false),
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
+    let name = resource_name(&spec.node_id);
+    let certs_secret = secret_name(&spec.node_id);
+    let pod_labels = labels(&spec.node_id);
+
+    let init_container = Container {
+        name: "copy-certs".to_string(),
+        image: Some("busybox:1.36".to_string()),
+        command: Some(vec!["sh".to_string(), "-c".to_string()]),
+        args: Some(vec![format!(
+            "mkdir -p {dir}/{network} && cp {certs}/*.pem {dir}/{network}/",
+            dir = LIGHTNING_DATA_DIR,
+            network = spec.network,
+            certs = CERTS_MOUNT_PATH,
+        )]),
+        volume_mounts: Some(vec![
+            VolumeMount {
+                name: DATA_VOLUME_NAME.to_string(),
+                mount_path: LIGHTNING_DATA_DIR.to_string(),
+                ..Default::default()
+            },
+            VolumeMount {
+                name: "certs".to_string(),
+                mount_path: CERTS_MOUNT_PATH.to_string(),
+                read_only: Some(true),
+                ..Default::default()
+            },
+        ]),
+        ..Default::default()
+    };
+
+    let main_container = Container {
+        name: "lightningd".to_string(),
+        image: Some(spec.image.clone()),
+        env: Some(vec![
+            EnvVar {
+                name: "LIGHTNINGD_NETWORK".to_string(),
+                value: Some(spec.network.clone()),
+                ..Default::default()
+            },
+            bitcoind_env_var(
+                "BITCOIN_RPCCONNECT",
+                "rpcconnect",
+                &spec.bitcoind_secret_name,
+            ),
+            bitcoind_env_var("BITCOIN_RPCPORT", "rpcport", &spec.bitcoind_secret_name),
+            bitcoind_env_var("BITCOIN_RPCUSER", "rpcuser", &spec.bitcoind_secret_name),
+            bitcoind_env_var(
+                "BITCOIN_RPCPASSWORD",
+                "rpcpassword",
+                &spec.bitcoind_secret_name,
+            ),
+        ]),
+        ports: Some(vec![
+            ContainerPort {
+                name: Some("p2p".to_string()),
+                container_port: P2P_PORT,
+                ..Default::default()
+            },
+            ContainerPort {
+                name: Some("grpc".to_string()),
+                container_port: GRPC_PORT,
+                ..Default::default()
+            },
+        ]),
+        volume_mounts: Some(vec![VolumeMount {
+            name: DATA_VOLUME_NAME.to_string(),
+            mount_path: LIGHTNING_DATA_DIR.to_string(),
+            ..Default::default()
+        }]),
+        readiness_probe: Some(Probe {
+            tcp_socket: Some(TCPSocketAction {
+                port: IntOrString::Int(GRPC_PORT),
+                ..Default::default()
+            }),
+            initial_delay_seconds: Some(2),
+            period_seconds: Some(3),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    StatefulSet {
+        metadata: ObjectMeta {
+            name: Some(name.clone()),
+            namespace: Some(spec.namespace.clone()),
+            labels: Some(pod_labels.clone()),
+            ..Default::default()
+        },
+        spec: Some(StatefulSetSpec {
+            replicas: Some(1),
+            service_name: Some(name),
+            selector: LabelSelector {
+                match_labels: Some(pod_labels.clone()),
+                ..Default::default()
+            },
+            template: PodTemplateSpec {
+                metadata: Some(ObjectMeta {
+                    labels: Some(pod_labels),
+                    ..Default::default()
+                }),
+                spec: Some(PodSpec {
+                    init_containers: Some(vec![init_container]),
+                    containers: vec![main_container],
+                    volumes: Some(vec![Volume {
+                        name: "certs".to_string(),
+                        secret: Some(SecretVolumeSource {
+                            secret_name: Some(certs_secret),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }]),
+                    ..Default::default()
+                }),
+            },
+            volume_claim_templates: Some(vec![PersistentVolumeClaim {
+                metadata: ObjectMeta {
+                    name: Some(DATA_VOLUME_NAME.to_string()),
+                    ..Default::default()
+                },
+                spec: Some(PersistentVolumeClaimSpec {
+                    access_modes: Some(vec!["ReadWriteOnce".to_string()]),
+                    resources: Some(VolumeResourceRequirements {
+                        requests: Some(BTreeMap::from([(
+                            "storage".to_string(),
+                            Quantity(spec.storage_size.clone()),
+                        )])),
+                        ..Default::default()
+                    }),
+                    storage_class_name: spec.storage_class.clone(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
