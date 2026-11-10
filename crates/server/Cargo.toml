@@ -12,7 +12,7 @@ path = "src/main.rs"
 proto = { path = "../proto" }
 domain = { path = "../domain" }
 orchestrator = { path = "../orchestrator" }
-tonic = { workspace = true }
+tonic = { workspace = true, features = ["tls-ring"] }
 tokio = { workspace = true }
 futures-core = "0.3"
 kube = { version = "5.0.0", features = ["client"] }

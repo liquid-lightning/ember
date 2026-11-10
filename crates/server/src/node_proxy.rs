@@ -1,1153 +1,1264 @@
 // Generated once from proto/cln/node.proto's `service Node` RPC list.
-// Each method is a stub returning Unimplemented; real forwarding logic
-// is filled in per-RPC as the Lightning proxy milestone implements it.
+// Each method forwards to the real node selected by `client_for`;
+// the request/response types are the vendored CLN ones, so no field
+// translation happens here beyond stripping the caller's own metadata.
 use std::pin::Pin;
 
+use domain::registry::Registry;
 use futures_core::Stream;
+use proto::cln::node_client::NodeClient;
 use proto::cln::node_server::Node;
 use proto::cln::*;
+use tonic::transport::Channel;
 use tonic::{Request, Response, Status};
 
-#[derive(Default)]
-pub struct NodeProxy;
+use crate::auth;
+use crate::channel_cache::ChannelCache;
+
+pub struct NodeProxy {
+    registry: Registry,
+    channels: ChannelCache,
+}
+
+impl NodeProxy {
+    pub fn new(registry: Registry, channels: ChannelCache) -> Self {
+        Self { registry, channels }
+    }
+
+    /// Resolves the caller's single active node (see the plan's open item
+    /// on one-node-per-user) and returns a client connected to it.
+    async fn client_for<T>(&self, request: &Request<T>) -> Result<NodeClient<Channel>, Status> {
+        let user_id = auth::user_id(request)?;
+        let node = self
+            .registry
+            .list_by_user(&user_id)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Status::not_found("no node registered for this user"))?;
+
+        let channel = self.channels.get_or_connect(&node.grpc_addr).await?;
+        Ok(NodeClient::new(channel))
+    }
+}
 
 #[tonic::async_trait]
 impl Node for NodeProxy {
     async fn getinfo(
         &self,
-        _request: Request<GetinfoRequest>,
+        request: Request<GetinfoRequest>,
     ) -> Result<Response<GetinfoResponse>, Status> {
-        Err(Status::unimplemented("Getinfo not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.getinfo(request.into_inner()).await
     }
 
     async fn list_peers(
         &self,
-        _request: Request<ListpeersRequest>,
+        request: Request<ListpeersRequest>,
     ) -> Result<Response<ListpeersResponse>, Status> {
-        Err(Status::unimplemented("ListPeers not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_peers(request.into_inner()).await
     }
 
     async fn list_funds(
         &self,
-        _request: Request<ListfundsRequest>,
+        request: Request<ListfundsRequest>,
     ) -> Result<Response<ListfundsResponse>, Status> {
-        Err(Status::unimplemented("ListFunds not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_funds(request.into_inner()).await
     }
 
     async fn send_pay(
         &self,
-        _request: Request<SendpayRequest>,
+        request: Request<SendpayRequest>,
     ) -> Result<Response<SendpayResponse>, Status> {
-        Err(Status::unimplemented("SendPay not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.send_pay(request.into_inner()).await
     }
 
     async fn list_channels(
         &self,
-        _request: Request<ListchannelsRequest>,
+        request: Request<ListchannelsRequest>,
     ) -> Result<Response<ListchannelsResponse>, Status> {
-        Err(Status::unimplemented("ListChannels not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_channels(request.into_inner()).await
     }
 
     async fn add_gossip(
         &self,
-        _request: Request<AddgossipRequest>,
+        request: Request<AddgossipRequest>,
     ) -> Result<Response<AddgossipResponse>, Status> {
-        Err(Status::unimplemented("AddGossip not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.add_gossip(request.into_inner()).await
     }
 
     async fn add_psbt_output(
         &self,
-        _request: Request<AddpsbtoutputRequest>,
+        request: Request<AddpsbtoutputRequest>,
     ) -> Result<Response<AddpsbtoutputResponse>, Status> {
-        Err(Status::unimplemented("AddPsbtOutput not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.add_psbt_output(request.into_inner()).await
     }
 
     async fn auto_clean_once(
         &self,
-        _request: Request<AutocleanonceRequest>,
+        request: Request<AutocleanonceRequest>,
     ) -> Result<Response<AutocleanonceResponse>, Status> {
-        Err(Status::unimplemented("AutoCleanOnce not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.auto_clean_once(request.into_inner()).await
     }
 
     async fn auto_clean_status(
         &self,
-        _request: Request<AutocleanstatusRequest>,
+        request: Request<AutocleanstatusRequest>,
     ) -> Result<Response<AutocleanstatusResponse>, Status> {
-        Err(Status::unimplemented("AutoCleanStatus not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.auto_clean_status(request.into_inner()).await
     }
 
     async fn check_message(
         &self,
-        _request: Request<CheckmessageRequest>,
+        request: Request<CheckmessageRequest>,
     ) -> Result<Response<CheckmessageResponse>, Status> {
-        Err(Status::unimplemented("CheckMessage not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.check_message(request.into_inner()).await
     }
 
     async fn close(
         &self,
-        _request: Request<CloseRequest>,
+        request: Request<CloseRequest>,
     ) -> Result<Response<CloseResponse>, Status> {
-        Err(Status::unimplemented("Close not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.close(request.into_inner()).await
     }
 
     async fn connect_peer(
         &self,
-        _request: Request<ConnectRequest>,
+        request: Request<ConnectRequest>,
     ) -> Result<Response<ConnectResponse>, Status> {
-        Err(Status::unimplemented("ConnectPeer not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.connect_peer(request.into_inner()).await
     }
 
     async fn create_invoice(
         &self,
-        _request: Request<CreateinvoiceRequest>,
+        request: Request<CreateinvoiceRequest>,
     ) -> Result<Response<CreateinvoiceResponse>, Status> {
-        Err(Status::unimplemented("CreateInvoice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.create_invoice(request.into_inner()).await
     }
 
     async fn datastore(
         &self,
-        _request: Request<DatastoreRequest>,
+        request: Request<DatastoreRequest>,
     ) -> Result<Response<DatastoreResponse>, Status> {
-        Err(Status::unimplemented("Datastore not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.datastore(request.into_inner()).await
     }
 
     async fn datastore_usage(
         &self,
-        _request: Request<DatastoreusageRequest>,
+        request: Request<DatastoreusageRequest>,
     ) -> Result<Response<DatastoreusageResponse>, Status> {
-        Err(Status::unimplemented("DatastoreUsage not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.datastore_usage(request.into_inner()).await
     }
 
     async fn create_onion(
         &self,
-        _request: Request<CreateonionRequest>,
+        request: Request<CreateonionRequest>,
     ) -> Result<Response<CreateonionResponse>, Status> {
-        Err(Status::unimplemented("CreateOnion not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.create_onion(request.into_inner()).await
     }
 
     async fn del_datastore(
         &self,
-        _request: Request<DeldatastoreRequest>,
+        request: Request<DeldatastoreRequest>,
     ) -> Result<Response<DeldatastoreResponse>, Status> {
-        Err(Status::unimplemented("DelDatastore not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.del_datastore(request.into_inner()).await
     }
 
     async fn del_invoice(
         &self,
-        _request: Request<DelinvoiceRequest>,
+        request: Request<DelinvoiceRequest>,
     ) -> Result<Response<DelinvoiceResponse>, Status> {
-        Err(Status::unimplemented("DelInvoice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.del_invoice(request.into_inner()).await
     }
 
     async fn dev_forget_channel(
         &self,
-        _request: Request<DevforgetchannelRequest>,
+        request: Request<DevforgetchannelRequest>,
     ) -> Result<Response<DevforgetchannelResponse>, Status> {
-        Err(Status::unimplemented(
-            "DevForgetChannel not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.dev_forget_channel(request.into_inner()).await
     }
 
     async fn emergency_recover(
         &self,
-        _request: Request<EmergencyrecoverRequest>,
+        request: Request<EmergencyrecoverRequest>,
     ) -> Result<Response<EmergencyrecoverResponse>, Status> {
-        Err(Status::unimplemented(
-            "EmergencyRecover not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.emergency_recover(request.into_inner()).await
     }
 
     async fn get_emergency_recover_data(
         &self,
-        _request: Request<GetemergencyrecoverdataRequest>,
+        request: Request<GetemergencyrecoverdataRequest>,
     ) -> Result<Response<GetemergencyrecoverdataResponse>, Status> {
-        Err(Status::unimplemented(
-            "GetEmergencyRecoverData not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client
+            .get_emergency_recover_data(request.into_inner())
+            .await
     }
 
     async fn expose_secret(
         &self,
-        _request: Request<ExposesecretRequest>,
+        request: Request<ExposesecretRequest>,
     ) -> Result<Response<ExposesecretResponse>, Status> {
-        Err(Status::unimplemented("ExposeSecret not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.expose_secret(request.into_inner()).await
     }
 
     async fn recover(
         &self,
-        _request: Request<RecoverRequest>,
+        request: Request<RecoverRequest>,
     ) -> Result<Response<RecoverResponse>, Status> {
-        Err(Status::unimplemented("Recover not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.recover(request.into_inner()).await
     }
 
     async fn recover_channel(
         &self,
-        _request: Request<RecoverchannelRequest>,
+        request: Request<RecoverchannelRequest>,
     ) -> Result<Response<RecoverchannelResponse>, Status> {
-        Err(Status::unimplemented("RecoverChannel not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.recover_channel(request.into_inner()).await
     }
 
     async fn invoice(
         &self,
-        _request: Request<InvoiceRequest>,
+        request: Request<InvoiceRequest>,
     ) -> Result<Response<InvoiceResponse>, Status> {
-        Err(Status::unimplemented("Invoice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.invoice(request.into_inner()).await
     }
 
     async fn create_invoice_request(
         &self,
-        _request: Request<InvoicerequestRequest>,
+        request: Request<InvoicerequestRequest>,
     ) -> Result<Response<InvoicerequestResponse>, Status> {
-        Err(Status::unimplemented(
-            "CreateInvoiceRequest not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.create_invoice_request(request.into_inner()).await
     }
 
     async fn disable_invoice_request(
         &self,
-        _request: Request<DisableinvoicerequestRequest>,
+        request: Request<DisableinvoicerequestRequest>,
     ) -> Result<Response<DisableinvoicerequestResponse>, Status> {
-        Err(Status::unimplemented(
-            "DisableInvoiceRequest not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.disable_invoice_request(request.into_inner()).await
     }
 
     async fn list_invoice_requests(
         &self,
-        _request: Request<ListinvoicerequestsRequest>,
+        request: Request<ListinvoicerequestsRequest>,
     ) -> Result<Response<ListinvoicerequestsResponse>, Status> {
-        Err(Status::unimplemented(
-            "ListInvoiceRequests not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.list_invoice_requests(request.into_inner()).await
     }
 
     async fn list_datastore(
         &self,
-        _request: Request<ListdatastoreRequest>,
+        request: Request<ListdatastoreRequest>,
     ) -> Result<Response<ListdatastoreResponse>, Status> {
-        Err(Status::unimplemented("ListDatastore not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_datastore(request.into_inner()).await
     }
 
     async fn list_invoices(
         &self,
-        _request: Request<ListinvoicesRequest>,
+        request: Request<ListinvoicesRequest>,
     ) -> Result<Response<ListinvoicesResponse>, Status> {
-        Err(Status::unimplemented("ListInvoices not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_invoices(request.into_inner()).await
     }
 
     async fn send_onion(
         &self,
-        _request: Request<SendonionRequest>,
+        request: Request<SendonionRequest>,
     ) -> Result<Response<SendonionResponse>, Status> {
-        Err(Status::unimplemented("SendOnion not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.send_onion(request.into_inner()).await
     }
 
     async fn list_send_pays(
         &self,
-        _request: Request<ListsendpaysRequest>,
+        request: Request<ListsendpaysRequest>,
     ) -> Result<Response<ListsendpaysResponse>, Status> {
-        Err(Status::unimplemented("ListSendPays not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_send_pays(request.into_inner()).await
     }
 
     async fn list_transactions(
         &self,
-        _request: Request<ListtransactionsRequest>,
+        request: Request<ListtransactionsRequest>,
     ) -> Result<Response<ListtransactionsResponse>, Status> {
-        Err(Status::unimplemented(
-            "ListTransactions not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.list_transactions(request.into_inner()).await
     }
 
     async fn make_secret(
         &self,
-        _request: Request<MakesecretRequest>,
+        request: Request<MakesecretRequest>,
     ) -> Result<Response<MakesecretResponse>, Status> {
-        Err(Status::unimplemented("MakeSecret not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.make_secret(request.into_inner()).await
     }
 
-    async fn pay(&self, _request: Request<PayRequest>) -> Result<Response<PayResponse>, Status> {
-        Err(Status::unimplemented("Pay not yet implemented"))
+    async fn pay(&self, request: Request<PayRequest>) -> Result<Response<PayResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        client.pay(request.into_inner()).await
     }
 
     async fn list_nodes(
         &self,
-        _request: Request<ListnodesRequest>,
+        request: Request<ListnodesRequest>,
     ) -> Result<Response<ListnodesResponse>, Status> {
-        Err(Status::unimplemented("ListNodes not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_nodes(request.into_inner()).await
     }
 
     async fn wait_any_invoice(
         &self,
-        _request: Request<WaitanyinvoiceRequest>,
+        request: Request<WaitanyinvoiceRequest>,
     ) -> Result<Response<WaitanyinvoiceResponse>, Status> {
-        Err(Status::unimplemented("WaitAnyInvoice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.wait_any_invoice(request.into_inner()).await
     }
 
     async fn wait_invoice(
         &self,
-        _request: Request<WaitinvoiceRequest>,
+        request: Request<WaitinvoiceRequest>,
     ) -> Result<Response<WaitinvoiceResponse>, Status> {
-        Err(Status::unimplemented("WaitInvoice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.wait_invoice(request.into_inner()).await
     }
 
     async fn wait_send_pay(
         &self,
-        _request: Request<WaitsendpayRequest>,
+        request: Request<WaitsendpayRequest>,
     ) -> Result<Response<WaitsendpayResponse>, Status> {
-        Err(Status::unimplemented("WaitSendPay not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.wait_send_pay(request.into_inner()).await
     }
 
     async fn new_addr(
         &self,
-        _request: Request<NewaddrRequest>,
+        request: Request<NewaddrRequest>,
     ) -> Result<Response<NewaddrResponse>, Status> {
-        Err(Status::unimplemented("NewAddr not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.new_addr(request.into_inner()).await
     }
 
     async fn withdraw(
         &self,
-        _request: Request<WithdrawRequest>,
+        request: Request<WithdrawRequest>,
     ) -> Result<Response<WithdrawResponse>, Status> {
-        Err(Status::unimplemented("Withdraw not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.withdraw(request.into_inner()).await
     }
 
     async fn key_send(
         &self,
-        _request: Request<KeysendRequest>,
+        request: Request<KeysendRequest>,
     ) -> Result<Response<KeysendResponse>, Status> {
-        Err(Status::unimplemented("KeySend not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.key_send(request.into_inner()).await
     }
 
     async fn fund_psbt(
         &self,
-        _request: Request<FundpsbtRequest>,
+        request: Request<FundpsbtRequest>,
     ) -> Result<Response<FundpsbtResponse>, Status> {
-        Err(Status::unimplemented("FundPsbt not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.fund_psbt(request.into_inner()).await
     }
 
     async fn send_psbt(
         &self,
-        _request: Request<SendpsbtRequest>,
+        request: Request<SendpsbtRequest>,
     ) -> Result<Response<SendpsbtResponse>, Status> {
-        Err(Status::unimplemented("SendPsbt not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.send_psbt(request.into_inner()).await
     }
 
     async fn sign_psbt(
         &self,
-        _request: Request<SignpsbtRequest>,
+        request: Request<SignpsbtRequest>,
     ) -> Result<Response<SignpsbtResponse>, Status> {
-        Err(Status::unimplemented("SignPsbt not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.sign_psbt(request.into_inner()).await
     }
 
     async fn utxo_psbt(
         &self,
-        _request: Request<UtxopsbtRequest>,
+        request: Request<UtxopsbtRequest>,
     ) -> Result<Response<UtxopsbtResponse>, Status> {
-        Err(Status::unimplemented("UtxoPsbt not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.utxo_psbt(request.into_inner()).await
     }
 
     async fn tx_discard(
         &self,
-        _request: Request<TxdiscardRequest>,
+        request: Request<TxdiscardRequest>,
     ) -> Result<Response<TxdiscardResponse>, Status> {
-        Err(Status::unimplemented("TxDiscard not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.tx_discard(request.into_inner()).await
     }
 
     async fn tx_prepare(
         &self,
-        _request: Request<TxprepareRequest>,
+        request: Request<TxprepareRequest>,
     ) -> Result<Response<TxprepareResponse>, Status> {
-        Err(Status::unimplemented("TxPrepare not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.tx_prepare(request.into_inner()).await
     }
 
     async fn tx_send(
         &self,
-        _request: Request<TxsendRequest>,
+        request: Request<TxsendRequest>,
     ) -> Result<Response<TxsendResponse>, Status> {
-        Err(Status::unimplemented("TxSend not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.tx_send(request.into_inner()).await
     }
 
     async fn list_peer_channels(
         &self,
-        _request: Request<ListpeerchannelsRequest>,
+        request: Request<ListpeerchannelsRequest>,
     ) -> Result<Response<ListpeerchannelsResponse>, Status> {
-        Err(Status::unimplemented(
-            "ListPeerChannels not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.list_peer_channels(request.into_inner()).await
     }
 
     async fn list_closed_channels(
         &self,
-        _request: Request<ListclosedchannelsRequest>,
+        request: Request<ListclosedchannelsRequest>,
     ) -> Result<Response<ListclosedchannelsResponse>, Status> {
-        Err(Status::unimplemented(
-            "ListClosedChannels not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.list_closed_channels(request.into_inner()).await
     }
 
     async fn decode(
         &self,
-        _request: Request<DecodeRequest>,
+        request: Request<DecodeRequest>,
     ) -> Result<Response<DecodeResponse>, Status> {
-        Err(Status::unimplemented("Decode not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.decode(request.into_inner()).await
     }
 
     async fn del_pay(
         &self,
-        _request: Request<DelpayRequest>,
+        request: Request<DelpayRequest>,
     ) -> Result<Response<DelpayResponse>, Status> {
-        Err(Status::unimplemented("DelPay not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.del_pay(request.into_inner()).await
     }
 
     async fn del_forward(
         &self,
-        _request: Request<DelforwardRequest>,
+        request: Request<DelforwardRequest>,
     ) -> Result<Response<DelforwardResponse>, Status> {
-        Err(Status::unimplemented("DelForward not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.del_forward(request.into_inner()).await
     }
 
     async fn disable_offer(
         &self,
-        _request: Request<DisableofferRequest>,
+        request: Request<DisableofferRequest>,
     ) -> Result<Response<DisableofferResponse>, Status> {
-        Err(Status::unimplemented("DisableOffer not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.disable_offer(request.into_inner()).await
     }
 
     async fn enable_offer(
         &self,
-        _request: Request<EnableofferRequest>,
+        request: Request<EnableofferRequest>,
     ) -> Result<Response<EnableofferResponse>, Status> {
-        Err(Status::unimplemented("EnableOffer not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.enable_offer(request.into_inner()).await
     }
 
     async fn disconnect(
         &self,
-        _request: Request<DisconnectRequest>,
+        request: Request<DisconnectRequest>,
     ) -> Result<Response<DisconnectResponse>, Status> {
-        Err(Status::unimplemented("Disconnect not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.disconnect(request.into_inner()).await
     }
 
     async fn feerates(
         &self,
-        _request: Request<FeeratesRequest>,
+        request: Request<FeeratesRequest>,
     ) -> Result<Response<FeeratesResponse>, Status> {
-        Err(Status::unimplemented("Feerates not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.feerates(request.into_inner()).await
     }
 
     async fn fetch_bip353(
         &self,
-        _request: Request<Fetchbip353Request>,
+        request: Request<Fetchbip353Request>,
     ) -> Result<Response<Fetchbip353Response>, Status> {
-        Err(Status::unimplemented("FetchBip353 not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.fetch_bip353(request.into_inner()).await
     }
 
     async fn fetch_invoice(
         &self,
-        _request: Request<FetchinvoiceRequest>,
+        request: Request<FetchinvoiceRequest>,
     ) -> Result<Response<FetchinvoiceResponse>, Status> {
-        Err(Status::unimplemented("FetchInvoice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.fetch_invoice(request.into_inner()).await
     }
 
     async fn cancel_recurring_invoice(
         &self,
-        _request: Request<CancelrecurringinvoiceRequest>,
+        request: Request<CancelrecurringinvoiceRequest>,
     ) -> Result<Response<CancelrecurringinvoiceResponse>, Status> {
-        Err(Status::unimplemented(
-            "CancelRecurringInvoice not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.cancel_recurring_invoice(request.into_inner()).await
     }
 
     async fn fund_channel_cancel(
         &self,
-        _request: Request<FundchannelCancelRequest>,
+        request: Request<FundchannelCancelRequest>,
     ) -> Result<Response<FundchannelCancelResponse>, Status> {
-        Err(Status::unimplemented(
-            "FundChannelCancel not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.fund_channel_cancel(request.into_inner()).await
     }
 
     async fn fund_channel_complete(
         &self,
-        _request: Request<FundchannelCompleteRequest>,
+        request: Request<FundchannelCompleteRequest>,
     ) -> Result<Response<FundchannelCompleteResponse>, Status> {
-        Err(Status::unimplemented(
-            "FundChannelComplete not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.fund_channel_complete(request.into_inner()).await
     }
 
     async fn fund_channel(
         &self,
-        _request: Request<FundchannelRequest>,
+        request: Request<FundchannelRequest>,
     ) -> Result<Response<FundchannelResponse>, Status> {
-        Err(Status::unimplemented("FundChannel not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.fund_channel(request.into_inner()).await
     }
 
     async fn fund_channel_start(
         &self,
-        _request: Request<FundchannelStartRequest>,
+        request: Request<FundchannelStartRequest>,
     ) -> Result<Response<FundchannelStartResponse>, Status> {
-        Err(Status::unimplemented(
-            "FundChannelStart not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.fund_channel_start(request.into_inner()).await
     }
 
     async fn get_log(
         &self,
-        _request: Request<GetlogRequest>,
+        request: Request<GetlogRequest>,
     ) -> Result<Response<GetlogResponse>, Status> {
-        Err(Status::unimplemented("GetLog not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.get_log(request.into_inner()).await
     }
 
     async fn funder_update(
         &self,
-        _request: Request<FunderupdateRequest>,
+        request: Request<FunderupdateRequest>,
     ) -> Result<Response<FunderupdateResponse>, Status> {
-        Err(Status::unimplemented("FunderUpdate not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.funder_update(request.into_inner()).await
     }
 
     async fn get_route(
         &self,
-        _request: Request<GetrouteRequest>,
+        request: Request<GetrouteRequest>,
     ) -> Result<Response<GetrouteResponse>, Status> {
-        Err(Status::unimplemented("GetRoute not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.get_route(request.into_inner()).await
     }
 
     async fn list_addresses(
         &self,
-        _request: Request<ListaddressesRequest>,
+        request: Request<ListaddressesRequest>,
     ) -> Result<Response<ListaddressesResponse>, Status> {
-        Err(Status::unimplemented("ListAddresses not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_addresses(request.into_inner()).await
     }
 
     async fn list_forwards(
         &self,
-        _request: Request<ListforwardsRequest>,
+        request: Request<ListforwardsRequest>,
     ) -> Result<Response<ListforwardsResponse>, Status> {
-        Err(Status::unimplemented("ListForwards not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_forwards(request.into_inner()).await
     }
 
     async fn list_offers(
         &self,
-        _request: Request<ListoffersRequest>,
+        request: Request<ListoffersRequest>,
     ) -> Result<Response<ListoffersResponse>, Status> {
-        Err(Status::unimplemented("ListOffers not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_offers(request.into_inner()).await
     }
 
     async fn list_pays(
         &self,
-        _request: Request<ListpaysRequest>,
+        request: Request<ListpaysRequest>,
     ) -> Result<Response<ListpaysResponse>, Status> {
-        Err(Status::unimplemented("ListPays not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_pays(request.into_inner()).await
     }
 
     async fn list_htlcs(
         &self,
-        _request: Request<ListhtlcsRequest>,
+        request: Request<ListhtlcsRequest>,
     ) -> Result<Response<ListhtlcsResponse>, Status> {
-        Err(Status::unimplemented("ListHtlcs not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_htlcs(request.into_inner()).await
     }
 
     async fn multi_fund_channel(
         &self,
-        _request: Request<MultifundchannelRequest>,
+        request: Request<MultifundchannelRequest>,
     ) -> Result<Response<MultifundchannelResponse>, Status> {
-        Err(Status::unimplemented(
-            "MultiFundChannel not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.multi_fund_channel(request.into_inner()).await
     }
 
     async fn multi_withdraw(
         &self,
-        _request: Request<MultiwithdrawRequest>,
+        request: Request<MultiwithdrawRequest>,
     ) -> Result<Response<MultiwithdrawResponse>, Status> {
-        Err(Status::unimplemented("MultiWithdraw not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.multi_withdraw(request.into_inner()).await
     }
 
     async fn offer(
         &self,
-        _request: Request<OfferRequest>,
+        request: Request<OfferRequest>,
     ) -> Result<Response<OfferResponse>, Status> {
-        Err(Status::unimplemented("Offer not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.offer(request.into_inner()).await
     }
 
     async fn open_channel_abort(
         &self,
-        _request: Request<OpenchannelAbortRequest>,
+        request: Request<OpenchannelAbortRequest>,
     ) -> Result<Response<OpenchannelAbortResponse>, Status> {
-        Err(Status::unimplemented(
-            "OpenChannelAbort not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.open_channel_abort(request.into_inner()).await
     }
 
     async fn open_channel_bump(
         &self,
-        _request: Request<OpenchannelBumpRequest>,
+        request: Request<OpenchannelBumpRequest>,
     ) -> Result<Response<OpenchannelBumpResponse>, Status> {
-        Err(Status::unimplemented("OpenChannelBump not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.open_channel_bump(request.into_inner()).await
     }
 
     async fn open_channel_init(
         &self,
-        _request: Request<OpenchannelInitRequest>,
+        request: Request<OpenchannelInitRequest>,
     ) -> Result<Response<OpenchannelInitResponse>, Status> {
-        Err(Status::unimplemented("OpenChannelInit not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.open_channel_init(request.into_inner()).await
     }
 
     async fn open_channel_signed(
         &self,
-        _request: Request<OpenchannelSignedRequest>,
+        request: Request<OpenchannelSignedRequest>,
     ) -> Result<Response<OpenchannelSignedResponse>, Status> {
-        Err(Status::unimplemented(
-            "OpenChannelSigned not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.open_channel_signed(request.into_inner()).await
     }
 
     async fn open_channel_update(
         &self,
-        _request: Request<OpenchannelUpdateRequest>,
+        request: Request<OpenchannelUpdateRequest>,
     ) -> Result<Response<OpenchannelUpdateResponse>, Status> {
-        Err(Status::unimplemented(
-            "OpenChannelUpdate not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.open_channel_update(request.into_inner()).await
     }
 
-    async fn ping(&self, _request: Request<PingRequest>) -> Result<Response<PingResponse>, Status> {
-        Err(Status::unimplemented("Ping not yet implemented"))
+    async fn ping(&self, request: Request<PingRequest>) -> Result<Response<PingResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        client.ping(request.into_inner()).await
     }
 
     async fn plugin(
         &self,
-        _request: Request<PluginRequest>,
+        request: Request<PluginRequest>,
     ) -> Result<Response<PluginResponse>, Status> {
-        Err(Status::unimplemented("Plugin not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.plugin(request.into_inner()).await
     }
 
     async fn rene_pay_status(
         &self,
-        _request: Request<RenepaystatusRequest>,
+        request: Request<RenepaystatusRequest>,
     ) -> Result<Response<RenepaystatusResponse>, Status> {
-        Err(Status::unimplemented("RenePayStatus not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.rene_pay_status(request.into_inner()).await
     }
 
     async fn rene_pay(
         &self,
-        _request: Request<RenepayRequest>,
+        request: Request<RenepayRequest>,
     ) -> Result<Response<RenepayResponse>, Status> {
-        Err(Status::unimplemented("RenePay not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.rene_pay(request.into_inner()).await
     }
 
     async fn reserve_inputs(
         &self,
-        _request: Request<ReserveinputsRequest>,
+        request: Request<ReserveinputsRequest>,
     ) -> Result<Response<ReserveinputsResponse>, Status> {
-        Err(Status::unimplemented("ReserveInputs not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.reserve_inputs(request.into_inner()).await
     }
 
     async fn send_custom_msg(
         &self,
-        _request: Request<SendcustommsgRequest>,
+        request: Request<SendcustommsgRequest>,
     ) -> Result<Response<SendcustommsgResponse>, Status> {
-        Err(Status::unimplemented("SendCustomMsg not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.send_custom_msg(request.into_inner()).await
     }
 
     async fn send_invoice(
         &self,
-        _request: Request<SendinvoiceRequest>,
+        request: Request<SendinvoiceRequest>,
     ) -> Result<Response<SendinvoiceResponse>, Status> {
-        Err(Status::unimplemented("SendInvoice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.send_invoice(request.into_inner()).await
     }
 
     async fn set_channel(
         &self,
-        _request: Request<SetchannelRequest>,
+        request: Request<SetchannelRequest>,
     ) -> Result<Response<SetchannelResponse>, Status> {
-        Err(Status::unimplemented("SetChannel not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.set_channel(request.into_inner()).await
     }
 
     async fn set_config(
         &self,
-        _request: Request<SetconfigRequest>,
+        request: Request<SetconfigRequest>,
     ) -> Result<Response<SetconfigResponse>, Status> {
-        Err(Status::unimplemented("SetConfig not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.set_config(request.into_inner()).await
     }
 
     async fn set_psbt_version(
         &self,
-        _request: Request<SetpsbtversionRequest>,
+        request: Request<SetpsbtversionRequest>,
     ) -> Result<Response<SetpsbtversionResponse>, Status> {
-        Err(Status::unimplemented("SetPsbtVersion not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.set_psbt_version(request.into_inner()).await
     }
 
     async fn sign_invoice(
         &self,
-        _request: Request<SigninvoiceRequest>,
+        request: Request<SigninvoiceRequest>,
     ) -> Result<Response<SigninvoiceResponse>, Status> {
-        Err(Status::unimplemented("SignInvoice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.sign_invoice(request.into_inner()).await
     }
 
     async fn sign_message(
         &self,
-        _request: Request<SignmessageRequest>,
+        request: Request<SignmessageRequest>,
     ) -> Result<Response<SignmessageResponse>, Status> {
-        Err(Status::unimplemented("SignMessage not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.sign_message(request.into_inner()).await
     }
 
     async fn splice_init(
         &self,
-        _request: Request<SpliceInitRequest>,
+        request: Request<SpliceInitRequest>,
     ) -> Result<Response<SpliceInitResponse>, Status> {
-        Err(Status::unimplemented("SpliceInit not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.splice_init(request.into_inner()).await
     }
 
     async fn splice_signed(
         &self,
-        _request: Request<SpliceSignedRequest>,
+        request: Request<SpliceSignedRequest>,
     ) -> Result<Response<SpliceSignedResponse>, Status> {
-        Err(Status::unimplemented("SpliceSigned not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.splice_signed(request.into_inner()).await
     }
 
     async fn splice_update(
         &self,
-        _request: Request<SpliceUpdateRequest>,
+        request: Request<SpliceUpdateRequest>,
     ) -> Result<Response<SpliceUpdateResponse>, Status> {
-        Err(Status::unimplemented("SpliceUpdate not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.splice_update(request.into_inner()).await
     }
 
     async fn splice_in(
         &self,
-        _request: Request<SpliceinRequest>,
+        request: Request<SpliceinRequest>,
     ) -> Result<Response<SpliceinResponse>, Status> {
-        Err(Status::unimplemented("SpliceIn not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.splice_in(request.into_inner()).await
     }
 
     async fn splice_out(
         &self,
-        _request: Request<SpliceoutRequest>,
+        request: Request<SpliceoutRequest>,
     ) -> Result<Response<SpliceoutResponse>, Status> {
-        Err(Status::unimplemented("SpliceOut not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.splice_out(request.into_inner()).await
     }
 
     async fn dev_splice(
         &self,
-        _request: Request<DevspliceRequest>,
+        request: Request<DevspliceRequest>,
     ) -> Result<Response<DevspliceResponse>, Status> {
-        Err(Status::unimplemented("DevSplice not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.dev_splice(request.into_inner()).await
     }
 
     async fn unreserve_inputs(
         &self,
-        _request: Request<UnreserveinputsRequest>,
+        request: Request<UnreserveinputsRequest>,
     ) -> Result<Response<UnreserveinputsResponse>, Status> {
-        Err(Status::unimplemented("UnreserveInputs not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.unreserve_inputs(request.into_inner()).await
     }
 
     async fn upgrade_wallet(
         &self,
-        _request: Request<UpgradewalletRequest>,
+        request: Request<UpgradewalletRequest>,
     ) -> Result<Response<UpgradewalletResponse>, Status> {
-        Err(Status::unimplemented("UpgradeWallet not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.upgrade_wallet(request.into_inner()).await
     }
 
     async fn wait_block_height(
         &self,
-        _request: Request<WaitblockheightRequest>,
+        request: Request<WaitblockheightRequest>,
     ) -> Result<Response<WaitblockheightResponse>, Status> {
-        Err(Status::unimplemented("WaitBlockHeight not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.wait_block_height(request.into_inner()).await
     }
 
-    async fn wait(&self, _request: Request<WaitRequest>) -> Result<Response<WaitResponse>, Status> {
-        Err(Status::unimplemented("Wait not yet implemented"))
+    async fn wait(&self, request: Request<WaitRequest>) -> Result<Response<WaitResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        client.wait(request.into_inner()).await
     }
 
     async fn list_configs(
         &self,
-        _request: Request<ListconfigsRequest>,
+        request: Request<ListconfigsRequest>,
     ) -> Result<Response<ListconfigsResponse>, Status> {
-        Err(Status::unimplemented("ListConfigs not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_configs(request.into_inner()).await
     }
 
-    async fn stop(&self, _request: Request<StopRequest>) -> Result<Response<StopResponse>, Status> {
-        Err(Status::unimplemented("Stop not yet implemented"))
+    async fn stop(&self, request: Request<StopRequest>) -> Result<Response<StopResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        client.stop(request.into_inner()).await
     }
 
-    async fn help(&self, _request: Request<HelpRequest>) -> Result<Response<HelpResponse>, Status> {
-        Err(Status::unimplemented("Help not yet implemented"))
+    async fn help(&self, request: Request<HelpRequest>) -> Result<Response<HelpResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        client.help(request.into_inner()).await
     }
 
     async fn pre_approve_keysend(
         &self,
-        _request: Request<PreapprovekeysendRequest>,
+        request: Request<PreapprovekeysendRequest>,
     ) -> Result<Response<PreapprovekeysendResponse>, Status> {
-        Err(Status::unimplemented(
-            "PreApproveKeysend not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.pre_approve_keysend(request.into_inner()).await
     }
 
     async fn pre_approve_invoice(
         &self,
-        _request: Request<PreapproveinvoiceRequest>,
+        request: Request<PreapproveinvoiceRequest>,
     ) -> Result<Response<PreapproveinvoiceResponse>, Status> {
-        Err(Status::unimplemented(
-            "PreApproveInvoice not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.pre_approve_invoice(request.into_inner()).await
     }
 
     async fn static_backup(
         &self,
-        _request: Request<StaticbackupRequest>,
+        request: Request<StaticbackupRequest>,
     ) -> Result<Response<StaticbackupResponse>, Status> {
-        Err(Status::unimplemented("StaticBackup not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.static_backup(request.into_inner()).await
     }
 
     async fn bkpr_channels_apy(
         &self,
-        _request: Request<BkprchannelsapyRequest>,
+        request: Request<BkprchannelsapyRequest>,
     ) -> Result<Response<BkprchannelsapyResponse>, Status> {
-        Err(Status::unimplemented("BkprChannelsApy not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.bkpr_channels_apy(request.into_inner()).await
     }
 
     async fn bkpr_dump_income_csv(
         &self,
-        _request: Request<BkprdumpincomecsvRequest>,
+        request: Request<BkprdumpincomecsvRequest>,
     ) -> Result<Response<BkprdumpincomecsvResponse>, Status> {
-        Err(Status::unimplemented(
-            "BkprDumpIncomeCsv not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.bkpr_dump_income_csv(request.into_inner()).await
     }
 
     async fn bkpr_inspect(
         &self,
-        _request: Request<BkprinspectRequest>,
+        request: Request<BkprinspectRequest>,
     ) -> Result<Response<BkprinspectResponse>, Status> {
-        Err(Status::unimplemented("BkprInspect not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.bkpr_inspect(request.into_inner()).await
     }
 
     async fn bkpr_list_account_events(
         &self,
-        _request: Request<BkprlistaccounteventsRequest>,
+        request: Request<BkprlistaccounteventsRequest>,
     ) -> Result<Response<BkprlistaccounteventsResponse>, Status> {
-        Err(Status::unimplemented(
-            "BkprListAccountEvents not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.bkpr_list_account_events(request.into_inner()).await
     }
 
     async fn bkpr_list_balances(
         &self,
-        _request: Request<BkprlistbalancesRequest>,
+        request: Request<BkprlistbalancesRequest>,
     ) -> Result<Response<BkprlistbalancesResponse>, Status> {
-        Err(Status::unimplemented(
-            "BkprListBalances not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.bkpr_list_balances(request.into_inner()).await
     }
 
     async fn bkpr_list_income(
         &self,
-        _request: Request<BkprlistincomeRequest>,
+        request: Request<BkprlistincomeRequest>,
     ) -> Result<Response<BkprlistincomeResponse>, Status> {
-        Err(Status::unimplemented("BkprListIncome not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.bkpr_list_income(request.into_inner()).await
     }
 
     async fn bkpr_edit_description_by_payment_id(
         &self,
-        _request: Request<BkpreditdescriptionbypaymentidRequest>,
+        request: Request<BkpreditdescriptionbypaymentidRequest>,
     ) -> Result<Response<BkpreditdescriptionbypaymentidResponse>, Status> {
-        Err(Status::unimplemented(
-            "BkprEditDescriptionByPaymentId not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client
+            .bkpr_edit_description_by_payment_id(request.into_inner())
+            .await
     }
 
     async fn bkpr_edit_description_by_outpoint(
         &self,
-        _request: Request<BkpreditdescriptionbyoutpointRequest>,
+        request: Request<BkpreditdescriptionbyoutpointRequest>,
     ) -> Result<Response<BkpreditdescriptionbyoutpointResponse>, Status> {
-        Err(Status::unimplemented(
-            "BkprEditDescriptionByOutpoint not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client
+            .bkpr_edit_description_by_outpoint(request.into_inner())
+            .await
     }
 
     async fn bkpr_report(
         &self,
-        _request: Request<BkprreportRequest>,
+        request: Request<BkprreportRequest>,
     ) -> Result<Response<BkprreportResponse>, Status> {
-        Err(Status::unimplemented("BkprReport not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.bkpr_report(request.into_inner()).await
     }
 
     async fn blacklist_rune(
         &self,
-        _request: Request<BlacklistruneRequest>,
+        request: Request<BlacklistruneRequest>,
     ) -> Result<Response<BlacklistruneResponse>, Status> {
-        Err(Status::unimplemented("BlacklistRune not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.blacklist_rune(request.into_inner()).await
     }
 
     async fn check_rune(
         &self,
-        _request: Request<CheckruneRequest>,
+        request: Request<CheckruneRequest>,
     ) -> Result<Response<CheckruneResponse>, Status> {
-        Err(Status::unimplemented("CheckRune not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.check_rune(request.into_inner()).await
     }
 
     async fn create_rune(
         &self,
-        _request: Request<CreateruneRequest>,
+        request: Request<CreateruneRequest>,
     ) -> Result<Response<CreateruneResponse>, Status> {
-        Err(Status::unimplemented("CreateRune not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.create_rune(request.into_inner()).await
     }
 
     async fn show_runes(
         &self,
-        _request: Request<ShowrunesRequest>,
+        request: Request<ShowrunesRequest>,
     ) -> Result<Response<ShowrunesResponse>, Status> {
-        Err(Status::unimplemented("ShowRunes not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.show_runes(request.into_inner()).await
     }
 
     async fn ask_rene_unreserve(
         &self,
-        _request: Request<AskreneunreserveRequest>,
+        request: Request<AskreneunreserveRequest>,
     ) -> Result<Response<AskreneunreserveResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneUnreserve not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_unreserve(request.into_inner()).await
     }
 
     async fn ask_rene_list_layers(
         &self,
-        _request: Request<AskrenelistlayersRequest>,
+        request: Request<AskrenelistlayersRequest>,
     ) -> Result<Response<AskrenelistlayersResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneListLayers not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_list_layers(request.into_inner()).await
     }
 
     async fn ask_rene_create_layer(
         &self,
-        _request: Request<AskrenecreatelayerRequest>,
+        request: Request<AskrenecreatelayerRequest>,
     ) -> Result<Response<AskrenecreatelayerResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneCreateLayer not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_create_layer(request.into_inner()).await
     }
 
     async fn ask_rene_remove_layer(
         &self,
-        _request: Request<AskreneremovelayerRequest>,
+        request: Request<AskreneremovelayerRequest>,
     ) -> Result<Response<AskreneremovelayerResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneRemoveLayer not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_remove_layer(request.into_inner()).await
     }
 
     async fn ask_rene_remove_channel_update(
         &self,
-        _request: Request<AskreneremovechannelupdateRequest>,
+        request: Request<AskreneremovechannelupdateRequest>,
     ) -> Result<Response<AskreneremovechannelupdateResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneRemoveChannelUpdate not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client
+            .ask_rene_remove_channel_update(request.into_inner())
+            .await
     }
 
     async fn ask_rene_reserve(
         &self,
-        _request: Request<AskrenereserveRequest>,
+        request: Request<AskrenereserveRequest>,
     ) -> Result<Response<AskrenereserveResponse>, Status> {
-        Err(Status::unimplemented("AskReneReserve not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_reserve(request.into_inner()).await
     }
 
     async fn ask_rene_age(
         &self,
-        _request: Request<AskreneageRequest>,
+        request: Request<AskreneageRequest>,
     ) -> Result<Response<AskreneageResponse>, Status> {
-        Err(Status::unimplemented("AskReneAge not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_age(request.into_inner()).await
     }
 
     async fn get_routes(
         &self,
-        _request: Request<GetroutesRequest>,
+        request: Request<GetroutesRequest>,
     ) -> Result<Response<GetroutesResponse>, Status> {
-        Err(Status::unimplemented("GetRoutes not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.get_routes(request.into_inner()).await
     }
 
     async fn ask_rene_disable_node(
         &self,
-        _request: Request<AskrenedisablenodeRequest>,
+        request: Request<AskrenedisablenodeRequest>,
     ) -> Result<Response<AskrenedisablenodeResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneDisableNode not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_disable_node(request.into_inner()).await
     }
 
     async fn ask_rene_inform_channel(
         &self,
-        _request: Request<AskreneinformchannelRequest>,
+        request: Request<AskreneinformchannelRequest>,
     ) -> Result<Response<AskreneinformchannelResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneInformChannel not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_inform_channel(request.into_inner()).await
     }
 
     async fn ask_rene_create_channel(
         &self,
-        _request: Request<AskrenecreatechannelRequest>,
+        request: Request<AskrenecreatechannelRequest>,
     ) -> Result<Response<AskrenecreatechannelResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneCreateChannel not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_create_channel(request.into_inner()).await
     }
 
     async fn ask_rene_update_channel(
         &self,
-        _request: Request<AskreneupdatechannelRequest>,
+        request: Request<AskreneupdatechannelRequest>,
     ) -> Result<Response<AskreneupdatechannelResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneUpdateChannel not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_update_channel(request.into_inner()).await
     }
 
     async fn ask_rene_bias_channel(
         &self,
-        _request: Request<AskrenebiaschannelRequest>,
+        request: Request<AskrenebiaschannelRequest>,
     ) -> Result<Response<AskrenebiaschannelResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneBiasChannel not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.ask_rene_bias_channel(request.into_inner()).await
     }
 
     async fn askrene_bias_node(
         &self,
-        _request: Request<AskrenebiasnodeRequest>,
+        request: Request<AskrenebiasnodeRequest>,
     ) -> Result<Response<AskrenebiasnodeResponse>, Status> {
-        Err(Status::unimplemented("AskreneBiasNode not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.askrene_bias_node(request.into_inner()).await
     }
 
     async fn ask_rene_list_reservations(
         &self,
-        _request: Request<AskrenelistreservationsRequest>,
+        request: Request<AskrenelistreservationsRequest>,
     ) -> Result<Response<AskrenelistreservationsResponse>, Status> {
-        Err(Status::unimplemented(
-            "AskReneListReservations not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client
+            .ask_rene_list_reservations(request.into_inner())
+            .await
     }
 
     async fn inject_payment_onion(
         &self,
-        _request: Request<InjectpaymentonionRequest>,
+        request: Request<InjectpaymentonionRequest>,
     ) -> Result<Response<InjectpaymentonionResponse>, Status> {
-        Err(Status::unimplemented(
-            "InjectPaymentOnion not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.inject_payment_onion(request.into_inner()).await
     }
 
     async fn inject_onion_message(
         &self,
-        _request: Request<InjectonionmessageRequest>,
+        request: Request<InjectonionmessageRequest>,
     ) -> Result<Response<InjectonionmessageResponse>, Status> {
-        Err(Status::unimplemented(
-            "InjectOnionMessage not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.inject_onion_message(request.into_inner()).await
     }
 
-    async fn xpay(&self, _request: Request<XpayRequest>) -> Result<Response<XpayResponse>, Status> {
-        Err(Status::unimplemented("Xpay not yet implemented"))
+    async fn xpay(&self, request: Request<XpayRequest>) -> Result<Response<XpayResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        client.xpay(request.into_inner()).await
     }
 
     async fn sign_message_with_key(
         &self,
-        _request: Request<SignmessagewithkeyRequest>,
+        request: Request<SignmessagewithkeyRequest>,
     ) -> Result<Response<SignmessagewithkeyResponse>, Status> {
-        Err(Status::unimplemented(
-            "SignMessageWithKey not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.sign_message_with_key(request.into_inner()).await
     }
 
     async fn list_channel_moves(
         &self,
-        _request: Request<ListchannelmovesRequest>,
+        request: Request<ListchannelmovesRequest>,
     ) -> Result<Response<ListchannelmovesResponse>, Status> {
-        Err(Status::unimplemented(
-            "ListChannelMoves not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.list_channel_moves(request.into_inner()).await
     }
 
     async fn list_chain_moves(
         &self,
-        _request: Request<ListchainmovesRequest>,
+        request: Request<ListchainmovesRequest>,
     ) -> Result<Response<ListchainmovesResponse>, Status> {
-        Err(Status::unimplemented("ListChainMoves not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.list_chain_moves(request.into_inner()).await
     }
 
     async fn list_network_events(
         &self,
-        _request: Request<ListnetworkeventsRequest>,
+        request: Request<ListnetworkeventsRequest>,
     ) -> Result<Response<ListnetworkeventsResponse>, Status> {
-        Err(Status::unimplemented(
-            "ListNetworkEvents not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.list_network_events(request.into_inner()).await
     }
 
     async fn del_network_event(
         &self,
-        _request: Request<DelnetworkeventRequest>,
+        request: Request<DelnetworkeventRequest>,
     ) -> Result<Response<DelnetworkeventResponse>, Status> {
-        Err(Status::unimplemented("DelNetworkEvent not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.del_network_event(request.into_inner()).await
     }
 
     async fn clnrest_register_path(
         &self,
-        _request: Request<ClnrestregisterpathRequest>,
+        request: Request<ClnrestregisterpathRequest>,
     ) -> Result<Response<ClnrestregisterpathResponse>, Status> {
-        Err(Status::unimplemented(
-            "ClnrestRegisterPath not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.clnrest_register_path(request.into_inner()).await
     }
 
     async fn list_currency_rates(
         &self,
-        _request: Request<ListcurrencyratesRequest>,
+        request: Request<ListcurrencyratesRequest>,
     ) -> Result<Response<ListcurrencyratesResponse>, Status> {
-        Err(Status::unimplemented(
-            "ListCurrencyRates not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        client.list_currency_rates(request.into_inner()).await
     }
 
     async fn currency_convert(
         &self,
-        _request: Request<CurrencyconvertRequest>,
+        request: Request<CurrencyconvertRequest>,
     ) -> Result<Response<CurrencyconvertResponse>, Status> {
-        Err(Status::unimplemented("CurrencyConvert not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.currency_convert(request.into_inner()).await
     }
 
     async fn currency_rate(
         &self,
-        _request: Request<CurrencyrateRequest>,
+        request: Request<CurrencyrateRequest>,
     ) -> Result<Response<CurrencyrateResponse>, Status> {
-        Err(Status::unimplemented("CurrencyRate not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.currency_rate(request.into_inner()).await
     }
 
     async fn send_amount(
         &self,
-        _request: Request<SendamountRequest>,
+        request: Request<SendamountRequest>,
     ) -> Result<Response<SendamountResponse>, Status> {
-        Err(Status::unimplemented("SendAmount not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.send_amount(request.into_inner()).await
     }
 
     async fn create_proof(
         &self,
-        _request: Request<CreateproofRequest>,
+        request: Request<CreateproofRequest>,
     ) -> Result<Response<CreateproofResponse>, Status> {
-        Err(Status::unimplemented("CreateProof not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.create_proof(request.into_inner()).await
     }
 
     async fn xkeysend(
         &self,
-        _request: Request<XkeysendRequest>,
+        request: Request<XkeysendRequest>,
     ) -> Result<Response<XkeysendResponse>, Status> {
-        Err(Status::unimplemented("Xkeysend not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.xkeysend(request.into_inner()).await
     }
 
     async fn graceful(
         &self,
-        _request: Request<GracefulRequest>,
+        request: Request<GracefulRequest>,
     ) -> Result<Response<GracefulResponse>, Status> {
-        Err(Status::unimplemented("Graceful not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        client.graceful(request.into_inner()).await
     }
 
     type SubscribeBalanceSnapshotStream =
@@ -1155,11 +1266,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_balance_snapshot(
         &self,
-        _request: Request<StreamBalanceSnapshotRequest>,
+        request: Request<StreamBalanceSnapshotRequest>,
     ) -> Result<Response<Self::SubscribeBalanceSnapshotStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeBalanceSnapshot not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_balance_snapshot(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeBlockAddedStream =
@@ -1167,11 +1280,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_block_added(
         &self,
-        _request: Request<StreamBlockAddedRequest>,
+        request: Request<StreamBlockAddedRequest>,
     ) -> Result<Response<Self::SubscribeBlockAddedStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeBlockAdded not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_block_added(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeChannelOpenFailedStream =
@@ -1179,11 +1292,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_channel_open_failed(
         &self,
-        _request: Request<StreamChannelOpenFailedRequest>,
+        request: Request<StreamChannelOpenFailedRequest>,
     ) -> Result<Response<Self::SubscribeChannelOpenFailedStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeChannelOpenFailed not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_channel_open_failed(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeChannelOpenedStream =
@@ -1191,11 +1306,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_channel_opened(
         &self,
-        _request: Request<StreamChannelOpenedRequest>,
+        request: Request<StreamChannelOpenedRequest>,
     ) -> Result<Response<Self::SubscribeChannelOpenedStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeChannelOpened not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_channel_opened(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeChannelStateChangedStream = Pin<
@@ -1204,11 +1321,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_channel_state_changed(
         &self,
-        _request: Request<StreamChannelStateChangedRequest>,
+        request: Request<StreamChannelStateChangedRequest>,
     ) -> Result<Response<Self::SubscribeChannelStateChangedStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeChannelStateChanged not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_channel_state_changed(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeConnectStream =
@@ -1216,11 +1335,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_connect(
         &self,
-        _request: Request<StreamConnectRequest>,
+        request: Request<StreamConnectRequest>,
     ) -> Result<Response<Self::SubscribeConnectStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeConnect not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_connect(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeCoinMovementStream =
@@ -1228,11 +1347,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_coin_movement(
         &self,
-        _request: Request<StreamCoinMovementRequest>,
+        request: Request<StreamCoinMovementRequest>,
     ) -> Result<Response<Self::SubscribeCoinMovementStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeCoinMovement not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_coin_movement(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeCustomMsgStream =
@@ -1240,11 +1359,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_custom_msg(
         &self,
-        _request: Request<StreamCustomMsgRequest>,
+        request: Request<StreamCustomMsgRequest>,
     ) -> Result<Response<Self::SubscribeCustomMsgStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeCustomMsg not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_custom_msg(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeDeprecatedOneshotStream =
@@ -1252,11 +1371,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_deprecated_oneshot(
         &self,
-        _request: Request<StreamDeprecatedOneshotRequest>,
+        request: Request<StreamDeprecatedOneshotRequest>,
     ) -> Result<Response<Self::SubscribeDeprecatedOneshotStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeDeprecatedOneshot not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_deprecated_oneshot(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeDisconnectStream =
@@ -1264,11 +1385,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_disconnect(
         &self,
-        _request: Request<StreamDisconnectRequest>,
+        request: Request<StreamDisconnectRequest>,
     ) -> Result<Response<Self::SubscribeDisconnectStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeDisconnect not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_disconnect(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeForwardEventStream =
@@ -1276,11 +1397,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_forward_event(
         &self,
-        _request: Request<StreamForwardEventRequest>,
+        request: Request<StreamForwardEventRequest>,
     ) -> Result<Response<Self::SubscribeForwardEventStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeForwardEvent not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_forward_event(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeInvoiceCreationStream =
@@ -1288,11 +1409,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_invoice_creation(
         &self,
-        _request: Request<StreamInvoiceCreationRequest>,
+        request: Request<StreamInvoiceCreationRequest>,
     ) -> Result<Response<Self::SubscribeInvoiceCreationStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeInvoiceCreation not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_invoice_creation(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeInvoicePaymentStream =
@@ -1300,11 +1423,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_invoice_payment(
         &self,
-        _request: Request<StreamInvoicePaymentRequest>,
+        request: Request<StreamInvoicePaymentRequest>,
     ) -> Result<Response<Self::SubscribeInvoicePaymentStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeInvoicePayment not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_invoice_payment(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeLogStream =
@@ -1312,9 +1437,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_log(
         &self,
-        _request: Request<StreamLogRequest>,
+        request: Request<StreamLogRequest>,
     ) -> Result<Response<Self::SubscribeLogStream>, Status> {
-        Err(Status::unimplemented("SubscribeLog not yet implemented"))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_log(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeOnionMessageForwardFailStream = Pin<
@@ -1325,11 +1452,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_onion_message_forward_fail(
         &self,
-        _request: Request<StreamOnionMessageForwardFailRequest>,
+        request: Request<StreamOnionMessageForwardFailRequest>,
     ) -> Result<Response<Self::SubscribeOnionMessageForwardFailStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeOnionMessageForwardFail not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_onion_message_forward_fail(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeOpenChannelPeerSigsStream = Pin<
@@ -1338,11 +1467,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_open_channel_peer_sigs(
         &self,
-        _request: Request<StreamOpenChannelPeerSigsRequest>,
+        request: Request<StreamOpenChannelPeerSigsRequest>,
     ) -> Result<Response<Self::SubscribeOpenChannelPeerSigsStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeOpenChannelPeerSigs not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_open_channel_peer_sigs(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribePluginStartedStream =
@@ -1350,11 +1481,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_plugin_started(
         &self,
-        _request: Request<StreamPluginStartedRequest>,
+        request: Request<StreamPluginStartedRequest>,
     ) -> Result<Response<Self::SubscribePluginStartedStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribePluginStarted not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_plugin_started(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribePluginStoppedStream =
@@ -1362,11 +1495,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_plugin_stopped(
         &self,
-        _request: Request<StreamPluginStoppedRequest>,
+        request: Request<StreamPluginStoppedRequest>,
     ) -> Result<Response<Self::SubscribePluginStoppedStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribePluginStopped not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_plugin_stopped(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeSendPayFailureStream =
@@ -1374,11 +1509,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_send_pay_failure(
         &self,
-        _request: Request<StreamSendPayFailureRequest>,
+        request: Request<StreamSendPayFailureRequest>,
     ) -> Result<Response<Self::SubscribeSendPayFailureStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeSendPayFailure not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_send_pay_failure(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeSendPaySuccessStream =
@@ -1386,11 +1523,13 @@ impl Node for NodeProxy {
 
     async fn subscribe_send_pay_success(
         &self,
-        _request: Request<StreamSendPaySuccessRequest>,
+        request: Request<StreamSendPaySuccessRequest>,
     ) -> Result<Response<Self::SubscribeSendPaySuccessStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeSendPaySuccess not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_send_pay_success(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeShutdownStream =
@@ -1398,11 +1537,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_shutdown(
         &self,
-        _request: Request<StreamShutdownRequest>,
+        request: Request<StreamShutdownRequest>,
     ) -> Result<Response<Self::SubscribeShutdownStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeShutdown not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_shutdown(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribeWarningStream =
@@ -1410,11 +1549,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_warning(
         &self,
-        _request: Request<StreamWarningRequest>,
+        request: Request<StreamWarningRequest>,
     ) -> Result<Response<Self::SubscribeWarningStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribeWarning not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_warning(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribePayPartEndStream =
@@ -1422,11 +1561,11 @@ impl Node for NodeProxy {
 
     async fn subscribe_pay_part_end(
         &self,
-        _request: Request<StreamPayPartEndRequest>,
+        request: Request<StreamPayPartEndRequest>,
     ) -> Result<Response<Self::SubscribePayPartEndStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribePayPartEnd not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client.subscribe_pay_part_end(request.into_inner()).await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 
     type SubscribePayPartStartStream =
@@ -1434,10 +1573,12 @@ impl Node for NodeProxy {
 
     async fn subscribe_pay_part_start(
         &self,
-        _request: Request<StreamPayPartStartRequest>,
+        request: Request<StreamPayPartStartRequest>,
     ) -> Result<Response<Self::SubscribePayPartStartStream>, Status> {
-        Err(Status::unimplemented(
-            "SubscribePayPartStart not yet implemented",
-        ))
+        let mut client = self.client_for(&request).await?;
+        let response = client
+            .subscribe_pay_part_start(request.into_inner())
+            .await?;
+        Ok(Response::new(Box::pin(response.into_inner())))
     }
 }

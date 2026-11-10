@@ -74,28 +74,55 @@ impl CertificateAuthority {
         let dns_name = format!("cln-{node_id}.{namespace}.svc.cluster.local");
         let sans = vec![dns_name, "cln".to_string(), "localhost".to_string()];
 
+        self.issue_leaf_cert(
+            sans,
+            "cln",
+            &[
+                ExtendedKeyUsagePurpose::ServerAuth,
+                ExtendedKeyUsagePurpose::ClientAuth,
+            ],
+        )
+    }
+
+    /// Issues the single client certificate `ember-server` presents to
+    /// every node's `cln-grpc` plugin. One shared identity is enough —
+    /// the plugin only checks that a client cert chains to the CA it
+    /// trusts (verified in Milestone 2), not which specific cert it is.
+    pub fn issue_client_cert(&self) -> Result<IssuedCert, CertError> {
+        self.issue_leaf_cert(
+            Vec::default(),
+            "ember-server",
+            &[ExtendedKeyUsagePurpose::ClientAuth],
+        )
+    }
+
+    fn issue_leaf_cert(
+        &self,
+        sans: Vec<String>,
+        common_name: &str,
+        extended_key_usages: &[ExtendedKeyUsagePurpose],
+    ) -> Result<IssuedCert, CertError> {
         let mut params = CertificateParams::new(sans)?;
-        params.distinguished_name.push(DnType::CommonName, "cln");
+        params
+            .distinguished_name
+            .push(DnType::CommonName, common_name);
         params.use_authority_key_identifier_extension = true;
         params.key_usages.push(KeyUsagePurpose::DigitalSignature);
         params.key_usages.push(KeyUsagePurpose::KeyEncipherment);
         params
             .extended_key_usages
-            .push(ExtendedKeyUsagePurpose::ServerAuth);
-        params
-            .extended_key_usages
-            .push(ExtendedKeyUsagePurpose::ClientAuth);
+            .extend_from_slice(extended_key_usages);
         (params.not_before, params.not_after) = validity_period(825);
 
         let ca_key_pair = KeyPair::from_pem(&self.ca_key_pem)?;
         let issuer = Issuer::from_ca_cert_pem(&self.ca_cert_pem, ca_key_pair)?;
 
-        let server_key = KeyPair::generate()?;
-        let server_cert = params.signed_by(&server_key, &issuer)?;
+        let leaf_key = KeyPair::generate()?;
+        let leaf_cert = params.signed_by(&leaf_key, &issuer)?;
 
         Ok(IssuedCert {
-            cert_pem: server_cert.pem(),
-            key_pem: server_key.serialize_pem(),
+            cert_pem: leaf_cert.pem(),
+            key_pem: leaf_key.serialize_pem(),
         })
     }
 }
@@ -138,6 +165,22 @@ mod tests {
         assert!(sans
             .iter()
             .any(|s| s.contains("cln-abc123.ember-nodes.svc.cluster.local")));
+    }
+
+    #[test]
+    fn issued_client_cert_is_signed_by_the_ca() {
+        let ca = CertificateAuthority::generate().unwrap();
+        let issued = ca.issue_client_cert().unwrap();
+
+        let (_, client_cert) =
+            x509_parser::pem::parse_x509_pem(issued.cert_pem.as_bytes()).unwrap();
+        let client_cert = client_cert.parse_x509().unwrap();
+        let (_, ca_cert) = x509_parser::pem::parse_x509_pem(ca.ca_cert_pem().as_bytes()).unwrap();
+        let ca_cert = ca_cert.parse_x509().unwrap();
+
+        client_cert
+            .verify_signature(Some(ca_cert.public_key()))
+            .expect("client cert must be signed by the CA");
     }
 
     #[test]
