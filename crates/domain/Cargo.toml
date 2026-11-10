@@ -5,3 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+bip39 = { version = "3.0.0", features = ["rand"] }
+rcgen = { version = "0.14.10", features = ["x509-parser"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "macros"] }
+thiserror = "2.0.21"
+time = { version = "0.3", features = ["serde"] }
+tokio = { workspace = true, features = ["rt", "macros"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+x509-parser = "0.18.1"

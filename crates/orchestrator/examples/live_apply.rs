@@ -20,6 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             server_pem: fs::read(format!("{certs_dir}/server.pem"))?,
             server_key_pem: fs::read(format!("{certs_dir}/server-key.pem"))?,
         },
+        hsm_secret: vec![0u8; 32],
     };
 
     let client = kube::Client::try_default().await?;

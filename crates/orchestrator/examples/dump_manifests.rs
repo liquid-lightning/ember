@@ -17,6 +17,7 @@ fn main() {
             server_pem: b"server".to_vec(),
             server_key_pem: b"server-key".to_vec(),
         },
+        hsm_secret: b"hsm-secret".to_vec(),
     };
 
     println!(

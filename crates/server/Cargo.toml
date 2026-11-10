@@ -15,3 +15,9 @@ orchestrator = { path = "../orchestrator" }
 tonic = { workspace = true }
 tokio = { workspace = true }
 futures-core = "0.3"
+kube = { version = "5.0.0", features = ["client"] }
+uuid = { version = "1.29.2", features = ["v4"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+time = { version = "0.3.55", features = ["formatting"] }
+bip39 = "3.0.0"

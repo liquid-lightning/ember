@@ -16,6 +16,7 @@ fn test_spec() -> NodeDeploymentSpec {
             server_pem: b"server".to_vec(),
             server_key_pem: b"server-key".to_vec(),
         },
+        hsm_secret: b"hsm-secret".to_vec(),
     }
 }
 
@@ -27,7 +28,7 @@ fn resource_names_are_scoped_by_node_id() {
 }
 
 #[test]
-fn certs_secret_carries_all_four_pem_files() {
+fn certs_secret_carries_certs_and_hsm_secret() {
     let secret = build_certs_secret(&test_spec());
     let data = secret.data.expect("secret must have data");
 
@@ -35,6 +36,7 @@ fn certs_secret_carries_all_four_pem_files() {
     assert_eq!(data.get("ca-key.pem").unwrap().0, b"ca-key");
     assert_eq!(data.get("server.pem").unwrap().0, b"server");
     assert_eq!(data.get("server-key.pem").unwrap().0, b"server-key");
+    assert_eq!(data.get("hsm_secret").unwrap().0, b"hsm-secret");
     assert_eq!(secret.metadata.name, Some("cln-abc123-certs".to_string()));
     assert_eq!(secret.metadata.namespace, Some("ember-nodes".to_string()));
 }
@@ -70,6 +72,13 @@ fn stateful_set_has_one_replica_and_pins_the_cln_image() {
         .expect("must have an init container to seed certs");
     assert_eq!(init_containers.len(), 1);
     assert_eq!(init_containers[0].name, "copy-certs");
+
+    let args = init_containers[0].args.as_ref().unwrap();
+    assert!(args[0].contains("cp /certs/*.pem /certs/hsm_secret"));
+    assert!(
+        args[0].contains("chmod 400 /root/.lightning/regtest/hsm_secret"),
+        "hsm_secret must be locked down to 0400 or lightningd refuses to start"
+    );
 }
 
 #[test]

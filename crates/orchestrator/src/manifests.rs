@@ -67,6 +67,10 @@ pub fn build_certs_secret(spec: &NodeDeploymentSpec) -> Secret {
                 "server-key.pem".to_string(),
                 ByteString(spec.certs.server_key_pem.clone()),
             ),
+            (
+                "hsm_secret".to_string(),
+                ByteString(spec.hsm_secret.clone()),
+            ),
         ])),
         ..Default::default()
     }
@@ -119,7 +123,7 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
         image: Some("busybox:1.36".to_string()),
         command: Some(vec!["sh".to_string(), "-c".to_string()]),
         args: Some(vec![format!(
-            "mkdir -p {dir}/{network} && cp {certs}/*.pem {dir}/{network}/",
+            "mkdir -p {dir}/{network} && cp {certs}/*.pem {certs}/hsm_secret {dir}/{network}/ && chmod 400 {dir}/{network}/hsm_secret",
             dir = LIGHTNING_DATA_DIR,
             network = spec.network,
             certs = CERTS_MOUNT_PATH,
