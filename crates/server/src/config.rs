@@ -1,4 +1,24 @@
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Environment {
+    Development,
+    Production,
+}
+
+impl Environment {
+    fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "development" => Ok(Self::Development),
+            "production" => Ok(Self::Production),
+            other => Err(format!(
+                "ENVIRONMENT must be \"development\" or \"production\", got {other:?}"
+            )),
+        }
+    }
+}
+
 pub struct Config {
+    pub environment: Environment,
+    pub disable_mtls: bool,
     pub database_url: String,
     pub namespace: String,
     pub cln_image: String,
@@ -16,7 +36,13 @@ impl Config {
     /// container directly (`deploy/k8s/deployment.yaml`); for local dev, `main.rs`
     /// loads `dev/.env` (gitignored, copied from `dev/.env.example`) before this runs.
     pub fn from_env() -> Result<Self, String> {
+        let environment = Environment::parse(&required("ENVIRONMENT")?)?;
+        let disable_mtls = env_bool("DISABLE_MTLS");
+        validate_mtls(environment, disable_mtls)?;
+
         Ok(Self {
+            environment,
+            disable_mtls,
             database_url: required("DATABASE_URL")?,
             namespace: or_default("K8S_NAMESPACE", "ember-nodes"),
             cln_image: or_default("CLN_IMAGE", "ember/cln:v26.06.10"),
@@ -36,4 +62,42 @@ fn required(key: &str) -> Result<String, String> {
 
 fn or_default(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+fn env_bool(key: &str) -> bool {
+    matches!(std::env::var(key), Ok(v) if v == "true" || v == "1")
+}
+
+/// mTLS between ember-server and node pods is the only thing standing between a
+/// caller's RPC and another user's CLN node (see README's note on cln-grpc trusting
+/// any cert that chains to ember's CA) - disabling it must never be possible in
+/// production, even if someone sets `DISABLE_MTLS` on the container by mistake.
+fn validate_mtls(environment: Environment, disable_mtls: bool) -> Result<(), String> {
+    if disable_mtls && environment == Environment::Production {
+        return Err(
+            "DISABLE_MTLS cannot be set when ENVIRONMENT=production".to_string(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disable_mtls_allowed_in_development() {
+        assert!(validate_mtls(Environment::Development, true).is_ok());
+    }
+
+    #[test]
+    fn disable_mtls_rejected_in_production() {
+        assert!(validate_mtls(Environment::Production, true).is_err());
+    }
+
+    #[test]
+    fn mtls_enabled_allowed_in_either_environment() {
+        assert!(validate_mtls(Environment::Development, false).is_ok());
+        assert!(validate_mtls(Environment::Production, false).is_ok());
+    }
 }
