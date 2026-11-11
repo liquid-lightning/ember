@@ -5,6 +5,7 @@ members = [
     "crates/domain",
     "crates/orchestrator",
     "bin/server",
+    "bin/cli",
 ]
 
 [workspace.package]

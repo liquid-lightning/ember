@@ -21,6 +21,7 @@ is the only schema `ember` owns itself — node lifecycle
 ```
 bin/
   server/         the ember-server binary: wires everything into two gRPC services
+  cli/            ember-cli: a thin gRPC client for ember-server
 crates/
   proto/          tonic-build codegen over proto/, re-exports generated types
   domain/         mnemonic <-> hsm_secret derivation, CA + cert issuance, Postgres registry
@@ -63,6 +64,23 @@ cargo run --package server --bin ember-server
 ```
 
 `ember-server` listens on `:50051` (gRPC) and `:9090` (Prometheus metrics) by default.
+
+## CLI
+
+`ember-cli` (`bin/cli`) is a thin client over both gRPC services - node lifecycle
+plus a few common CLN calls proxied through to the caller's node (not full CLN
+coverage; see `proto/cln/node.proto` for everything else `Node` exposes):
+
+```bash
+cargo run --package cli --bin ember-cli -- --user-id <id> register-node
+cargo run --package cli --bin ember-cli -- --user-id <id> list-nodes
+cargo run --package cli --bin ember-cli -- node-status <node-id>
+cargo run --package cli --bin ember-cli -- delete-node <node-id>
+cargo run --package cli --bin ember-cli -- --user-id <id> cln-getinfo
+```
+
+`--addr` (default `http://localhost:50051`) and `--user-id` can also be set via
+`EMBER_CLI_ADDR`/`EMBER_CLI_USER_ID`. Run `ember-cli --help` for the full command list.
 
 ## Configuration
 
