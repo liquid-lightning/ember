@@ -5,7 +5,7 @@
 #
 # Point this at a throwaway cluster, not a shared one - it creates and
 # deletes a real namespace. The cluster must already be able to pull
-# $EMBER_IMAGE (build it from deploy/cln-image and push it somewhere
+# $EMBER_IMAGE (build it from infra/images/cln and push it somewhere
 # reachable first; see README.md's note on local-registry access for
 # kind-based clusters).
 #

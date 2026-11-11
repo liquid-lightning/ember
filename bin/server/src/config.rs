@@ -33,7 +33,7 @@ pub struct Config {
 impl Config {
     /// Every field comes from an env var - see `dev/README.md` / `dev/.env.example`
     /// for what each one means and its local-dev default. In prod they're set on the
-    /// container directly (`deploy/k8s/deployment.yaml`); for local dev, `main.rs`
+    /// container directly (`infra/k8s/deployment.yaml`); for local dev, `main.rs`
     /// loads `dev/.env` (gitignored, copied from `dev/.env.example`) before this runs.
     pub fn from_env() -> Result<Self, String> {
         let environment = Environment::parse(&required("ENVIRONMENT")?)?;

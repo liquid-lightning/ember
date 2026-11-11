@@ -25,9 +25,9 @@ crates/
   proto/          tonic-build codegen over proto/, re-exports generated types
   domain/         mnemonic <-> hsm_secret derivation, CA + cert issuance, Postgres registry
   orchestrator/   kube-rs: builds/applies/deletes the per-node Secret/Service/StatefulSet/PVC
-deploy/
-  cln-image/      Dockerfile for the CLN pods (thin wrapper on elementsproject/lightningd)
-  server-image/   Dockerfile for ember-server itself
+infra/
+  images/cln/     Dockerfile for the CLN pods (thin wrapper on elementsproject/lightningd)
+  images/server/  Dockerfile for ember-server itself
   k8s/            namespace, RBAC, Deployment, and secret templates
 dev/
   .env.example    template for local env vars; copy to dev/.env (gitignored)
@@ -69,12 +69,12 @@ cargo run --package server --bin ember-server
 Every setting is an env var (`bin/server/src/config.rs`). For local dev,
 `ember-server` loads `dev/.env` automatically if present - see `dev/README.md` for
 what each var does and defaults to. In a real cluster they're set directly on the
-container instead (`deploy/k8s/deployment.yaml`, `DATABASE_URL` from a k8s Secret).
+container instead (`infra/k8s/deployment.yaml`, `DATABASE_URL` from a k8s Secret).
 
 Build the CLN image before registering any nodes — the StatefulSet references it by tag:
 
 ```bash
-docker build -t ember/cln:v26.06.10 deploy/cln-image
+docker build -t ember/cln:v26.06.10 infra/images/cln
 ```
 
 If your cluster's nodes don't share your local Docker image cache (true for Docker
@@ -84,12 +84,12 @@ from first.
 ## Deploying to a real cluster
 
 ```bash
-kubectl apply -f deploy/k8s/namespace.yaml
-kubectl apply -f deploy/k8s/rbac.yaml
-# fill in deploy/k8s/secrets.example.yaml with real values, then:
+kubectl apply -f infra/k8s/namespace.yaml
+kubectl apply -f infra/k8s/rbac.yaml
+# fill in infra/k8s/secrets.example.yaml with real values, then:
 kubectl apply -f <your-filled-in-secrets>.yaml
-docker build -t ember/server:latest -f deploy/server-image/Dockerfile .
-kubectl apply -f deploy/k8s/deployment.yaml
+docker build -t ember/server:latest -f infra/images/server/Dockerfile .
+kubectl apply -f infra/k8s/deployment.yaml
 ```
 
 ## Testing
