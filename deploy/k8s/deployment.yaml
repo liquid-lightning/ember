@@ -22,6 +22,8 @@ spec:
               containerPort: 50051
           env:
             # See dev/README.md for what each of these does.
+            - name: ENVIRONMENT
+              value: production
             - name: K8S_NAMESPACE
               value: ember-nodes
             - name: CLN_IMAGE

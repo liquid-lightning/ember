@@ -17,6 +17,8 @@ sets the same env vars directly on the container (see `deploy/k8s/deployment.yam
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
+| `ENVIRONMENT` | yes | - | `development` or `production`. Gates `DISABLE_MTLS`. |
+| `DISABLE_MTLS` | no | `false` | Development only: skip mTLS to node pods. Startup fails if set with `ENVIRONMENT=production`. |
 | `DATABASE_URL` | yes | - | Postgres connection string for the node registry. |
 | `K8S_NAMESPACE` | no | `ember-nodes` | Kubernetes namespace ember-server manages nodes in. |
 | `CLN_IMAGE` | no | `ember/cln:v26.06.10` | Image tag used for each node's StatefulSet. |
@@ -33,6 +35,15 @@ sets the same env vars directly on the container (see `deploy/k8s/deployment.yam
 ```env
 # Copy this file to dev/.env (gitignored) and fill in real values for your machine.
 # ember-server loads dev/.env automatically on startup - see dev/README.md.
+
+# Required. "development" or "production". Gates DISABLE_MTLS below - startup fails
+# if that's set while this is "production".
+ENVIRONMENT=development
+
+# Optional, development only. Set to "true" to connect to node pods without mTLS,
+# e.g. when iterating without a cluster CA set up. Never set this in production -
+# ember-server refuses to start if you do.
+# DISABLE_MTLS=true
 
 # Required. Connection string for the Postgres instance backing the node registry.
 DATABASE_URL=postgres://ember:embertest@localhost:5433/ember
