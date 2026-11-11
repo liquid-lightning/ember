@@ -7,9 +7,14 @@ pub struct Config {
     pub storage_size: String,
     pub storage_class: Option<String>,
     pub listen_addr: String,
+    pub metrics_addr: String,
 }
 
 impl Config {
+    /// Every field comes from an env var - see `dev/README.md` / `dev/.env.example`
+    /// for what each one means and its local-dev default. In prod they're set on the
+    /// container directly (`deploy/k8s/deployment.yaml`); for local dev, `main.rs`
+    /// loads `dev/.env` (gitignored, copied from `dev/.env.example`) before this runs.
     pub fn from_env() -> Result<Self, String> {
         Ok(Self {
             database_url: required("DATABASE_URL")?,
@@ -20,6 +25,7 @@ impl Config {
             storage_size: or_default("NODE_STORAGE_SIZE", "1Gi"),
             storage_class: std::env::var("NODE_STORAGE_CLASS").ok(),
             listen_addr: or_default("LISTEN_ADDR", "0.0.0.0:50051"),
+            metrics_addr: or_default("METRICS_ADDR", "0.0.0.0:9090"),
         })
     }
 }

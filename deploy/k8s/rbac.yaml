@@ -1,0 +1,35 @@
+# Least-privilege RBAC for ember-server: everything it needs to create,
+# inspect, and tear down a node's Secret/Service/StatefulSet/PVC, scoped
+# to the ember-nodes namespace only. No cluster-wide permissions.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ember-server
+  namespace: ember-nodes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ember-server
+  namespace: ember-nodes
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "services", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ember-server
+  namespace: ember-nodes
+subjects:
+  - kind: ServiceAccount
+    name: ember-server
+    namespace: ember-nodes
+roleRef:
+  kind: Role
+  name: ember-server
+  apiGroup: rbac.authorization.k8s.io
