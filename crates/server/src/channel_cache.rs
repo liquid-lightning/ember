@@ -4,24 +4,38 @@ use std::sync::RwLock;
 use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
 use tonic::Status;
 
-/// Caches one mTLS `Channel` per node's grpc address so proxy calls
-/// don't reconnect every time. `ember-server` presents a single
-/// shared client identity to every node (see
-/// `domain::ca::CertificateAuthority::issue_client_cert`); each node's
-/// own server cert (issued with the right SAN in
-/// `domain::ca::issue_server_cert`) is what's actually checked against
-/// `ca_cert` here.
-pub struct ChannelCache {
+struct MtlsCreds {
     identity: Identity,
     ca_cert: Certificate,
+}
+
+/// Caches one `Channel` per node's grpc address so proxy calls don't reconnect
+/// every time. `ember-server` presents a single shared client identity to every
+/// node (see `domain::ca::CertificateAuthority::issue_client_cert`); each node's
+/// own server cert (issued with the right SAN in `domain::ca::issue_server_cert`)
+/// is what's actually checked against `ca_cert` here.
+///
+/// `tls` is `None` only when `Config::disable_mtls` is set, which `Config::from_env`
+/// refuses outside `ENVIRONMENT=development` - see `config.rs`.
+pub struct ChannelCache {
+    tls: Option<MtlsCreds>,
     channels: RwLock<HashMap<String, Channel>>,
 }
 
 impl ChannelCache {
-    pub fn new(client_cert_pem: String, client_key_pem: String, ca_cert_pem: String) -> Self {
+    pub fn mtls(client_cert_pem: String, client_key_pem: String, ca_cert_pem: String) -> Self {
         Self {
-            identity: Identity::from_pem(client_cert_pem, client_key_pem),
-            ca_cert: Certificate::from_pem(ca_cert_pem),
+            tls: Some(MtlsCreds {
+                identity: Identity::from_pem(client_cert_pem, client_key_pem),
+                ca_cert: Certificate::from_pem(ca_cert_pem),
+            }),
+            channels: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn insecure() -> Self {
+        Self {
+            tls: None,
             channels: RwLock::new(HashMap::new()),
         }
     }
@@ -31,14 +45,20 @@ impl ChannelCache {
             return Ok(channel);
         }
 
-        let tls = ClientTlsConfig::new()
-            .ca_certificate(self.ca_cert.clone())
-            .identity(self.identity.clone());
+        let scheme = if self.tls.is_some() { "https" } else { "http" };
+        let mut endpoint = Channel::from_shared(format!("{scheme}://{grpc_addr}"))
+            .map_err(|e| Status::internal(format!("invalid node address {grpc_addr}: {e}")))?;
 
-        let channel = Channel::from_shared(format!("https://{grpc_addr}"))
-            .map_err(|e| Status::internal(format!("invalid node address {grpc_addr}: {e}")))?
-            .tls_config(tls)
-            .map_err(|e| Status::internal(e.to_string()))?
+        if let Some(creds) = &self.tls {
+            let tls = ClientTlsConfig::new()
+                .ca_certificate(creds.ca_cert.clone())
+                .identity(creds.identity.clone());
+            endpoint = endpoint
+                .tls_config(tls)
+                .map_err(|e| Status::internal(e.to_string()))?;
+        }
+
+        let channel = endpoint
             .connect()
             .await
             .map_err(|e| Status::unavailable(format!("connecting to node: {e}")))?;

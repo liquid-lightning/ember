@@ -43,12 +43,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     registry.migrate().await?;
     let ca = registry.load_or_create_ca().await?;
 
-    let client_cert = ca.issue_client_cert()?;
-    let channels = ChannelCache::new(
-        client_cert.cert_pem,
-        client_cert.key_pem,
-        ca.ca_cert_pem().to_string(),
-    );
+    let channels = if config.disable_mtls {
+        tracing::warn!(
+            "DISABLE_MTLS is set - connecting to node pods without mTLS (development only)"
+        );
+        ChannelCache::insecure()
+    } else {
+        let client_cert = ca.issue_client_cert()?;
+        ChannelCache::mtls(
+            client_cert.cert_pem,
+            client_cert.key_pem,
+            ca.ca_cert_pem().to_string(),
+        )
+    };
 
     let k8s_client = kube::Client::try_default().await?;
     let k8s = NodeOrchestrator::new(k8s_client);
@@ -57,7 +64,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let orchestrator_service =
         orchestrator_service::OrchestratorService::new(registry, ca, k8s, config.clone());
 
-    tracing::info!(addr = %config.listen_addr, metrics_addr = %config.metrics_addr, "ember-server starting");
+    tracing::info!(
+        addr = %config.listen_addr,
+        metrics_addr = %config.metrics_addr,
+        environment = ?config.environment,
+        "ember-server starting"
+    );
 
     Server::builder()
         .layer(TraceLayer::new_for_grpc().on_request(record_request))
