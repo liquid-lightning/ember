@@ -1,0 +1,93 @@
+# Local dev stack: the services ember-server needs plus the two images under
+# infra/images, built straight from source. See dev/README.md for details and
+# caveats - in particular, `server` needs a reachable Kubernetes cluster and
+# `cln` runs standalone, outside ember's own orchestration.
+#
+# `name` is set explicitly so this never shares a Compose project (and thus
+# container/volume names) with some other, unrelated repo that also happens
+# to keep its compose file in a directory called dev/ - Compose defaults the
+# project name to the directory's basename, which collides silently.
+name: dev-ember
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ember
+      POSTGRES_PASSWORD: embertest
+      POSTGRES_DB: ember
+    ports:
+      - "5533:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ember"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  bitcoind:
+    image: bitcoin/bitcoin:28.1
+    command:
+      - -regtest=1
+      - -server=1
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=0.0.0.0/0
+      - -rpcuser=ember
+      - -rpcpassword=embertest
+      - -printtoconsole=1
+    ports:
+      - "28443:18443"
+      - "28444:18444"
+
+  # Standalone CLN node for poking at the image directly - not wired into
+  # ember-server's registry/orchestration, which only manages nodes it
+  # creates itself via RegisterNode against a real Kubernetes cluster.
+  cln:
+    build:
+      context: ../infra/images/cln
+    depends_on:
+      - bitcoind
+    environment:
+      LIGHTNINGD_NETWORK: regtest
+      BITCOIN_RPCCONNECT: bitcoind
+      BITCOIN_RPCPORT: "18443"
+      BITCOIN_RPCUSER: ember
+      BITCOIN_RPCPASSWORD: embertest
+    ports:
+      - "19735:9735"
+      - "19736:9736"
+    volumes:
+      - cln-data:/root/.lightning
+
+  # Needs a Kubernetes cluster reachable from inside the container to
+  # orchestrate nodes - this mounts your own kubeconfig as-is, which only
+  # works if its cluster address also resolves from containers (true for
+  # Docker Desktop's built-in Kubernetes; not for every setup). If that
+  # doesn't apply to you, skip this service and run
+  # `cargo run --package server --bin ember-server` on the host instead.
+  server:
+    build:
+      context: ..
+      dockerfile: infra/images/server/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: development
+      DISABLE_MTLS: "true"
+      DATABASE_URL: postgres://ember:embertest@postgres:5432/ember
+      K8S_NAMESPACE: ember-nodes
+      CLN_IMAGE: ember/cln:v26.06.10
+      BITCOIND_SECRET_NAME: bitcoind-credentials
+      LIGHTNING_NETWORK: regtest
+      RUST_LOG: info
+      KUBECONFIG: /root/.kube/config
+    volumes:
+      - ${HOME}/.kube/config:/root/.kube/config:ro
+    ports:
+      - "50051:50051"
+      - "9090:9090"
+
+volumes:
+  postgres-data:
+  cln-data:

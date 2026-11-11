@@ -13,6 +13,26 @@ no longer need to export these by hand before `cargo run`. The file is a no-op
 anywhere it doesn't exist (CI, the prod image), since it's never shipped there - prod
 sets the same env vars directly on the container (see `infra/k8s/deployment.yaml`).
 
+## `docker-compose.yml`
+
+```bash
+docker compose -f dev/docker-compose.yml up -d
+```
+
+Brings up Postgres, bitcoind, a standalone CLN node, and `ember-server` itself,
+building the latter two straight from `infra/images/`. The Compose project is
+explicitly named `dev-ember` (see the file's top comment) so it can't collide with
+some other, unrelated repo's compose file that also happens to live in a `dev/`
+directory - Compose defaults the project name to the directory's basename otherwise,
+and that collision will silently recreate someone else's containers. For the same
+reason, ports are deliberately off the common defaults (`5533` for Postgres,
+`28443`/`28444` for bitcoind, rather than `5432`/`18443`/`18444`) - but no port
+choice is collision-proof, so check `docker ps` before assuming these are free.
+
+`server` needs a Kubernetes cluster reachable from inside the container (it mounts
+your kubeconfig as-is); see the comment above that service if that doesn't apply to
+your setup.
+
 ## Variables
 
 | Variable | Required | Default | Meaning |
@@ -46,7 +66,8 @@ ENVIRONMENT=development
 # DISABLE_MTLS=true
 
 # Required. Connection string for the Postgres instance backing the node registry.
-DATABASE_URL=postgres://ember:embertest@localhost:5433/ember
+# Matches the port dev/docker-compose.yml publishes postgres on.
+DATABASE_URL=postgres://ember:embertest@localhost:5533/ember
 
 # Kubernetes namespace ember-server manages nodes in.
 K8S_NAMESPACE=ember-nodes
