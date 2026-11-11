@@ -29,9 +29,13 @@ reason, ports are deliberately off the common defaults (`5533` for Postgres,
 `28443`/`28444` for bitcoind, rather than `5432`/`18443`/`18444`) - but no port
 choice is collision-proof, so check `docker ps` before assuming these are free.
 
-`server` needs a Kubernetes cluster reachable from inside the container (it mounts
-your kubeconfig as-is); see the comment above that service if that doesn't apply to
-your setup.
+`server` needs a Kubernetes cluster reachable from inside the container. Mounting
+your kubeconfig as-is only works if its cluster address also resolves from
+containers - it does **not** for Docker Desktop's "docker-desktop" context, whose
+address is `https://127.0.0.1:<ephemeral-port>` (that's the container's own loopback,
+not your host's). If `RegisterNode` fails with `client error (Connect)` in the
+`server` container's logs, that's why: run `cargo run --package server --bin
+ember-server` on the host instead, where that address is actually reachable.
 
 ## Variables
 

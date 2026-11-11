@@ -60,11 +60,15 @@ services:
       - cln-data:/root/.lightning
 
   # Needs a Kubernetes cluster reachable from inside the container to
-  # orchestrate nodes - this mounts your own kubeconfig as-is, which only
-  # works if its cluster address also resolves from containers (true for
-  # Docker Desktop's built-in Kubernetes; not for every setup). If that
-  # doesn't apply to you, skip this service and run
-  # `cargo run --package server --bin ember-server` on the host instead.
+  # orchestrate nodes. Mounting your kubeconfig as-is only works if its
+  # cluster address resolves from containers too - verified it does NOT for
+  # Docker Desktop's "docker-desktop" context, whose server address is
+  # `https://127.0.0.1:<ephemeral-port>` (your host's loopback, not the
+  # container's). `kubectl config view --minify -o
+  # jsonpath='{.clusters[0].cluster.server}'` shows yours. If it's a
+  # 127.0.0.1/localhost address, skip this service and run
+  # `cargo run --package server --bin ember-server` on the host instead,
+  # where kubectl's own network namespace makes that address reachable.
   server:
     build:
       context: ..
