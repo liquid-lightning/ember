@@ -1,6 +1,6 @@
 # Local dev environment
 
-`ember-server` is configured entirely by env vars (`crates/server/src/config.rs`). For
+`ember-server` is configured entirely by env vars (`bin/server/src/config.rs`). For
 local development, copy the template below to `dev/.env` (gitignored - never commit
 real credentials) and edit it for your machine:
 

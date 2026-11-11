@@ -19,11 +19,12 @@ is the only schema `ember` owns itself — node lifecycle
 ## Workspace layout
 
 ```
+bin/
+  server/         the ember-server binary: wires everything into two gRPC services
 crates/
   proto/          tonic-build codegen over proto/, re-exports generated types
   domain/         mnemonic <-> hsm_secret derivation, CA + cert issuance, Postgres registry
   orchestrator/   kube-rs: builds/applies/deletes the per-node Secret/Service/StatefulSet/PVC
-  server/         the ember-server binary: wires everything into two gRPC services
 deploy/
   cln-image/      Dockerfile for the CLN pods (thin wrapper on elementsproject/lightningd)
   server-image/   Dockerfile for ember-server itself
@@ -65,7 +66,7 @@ cargo run --package server --bin ember-server
 
 ## Configuration
 
-Every setting is an env var (`crates/server/src/config.rs`). For local dev,
+Every setting is an env var (`bin/server/src/config.rs`). For local dev,
 `ember-server` loads `dev/.env` automatically if present - see `dev/README.md` for
 what each var does and defaults to. In a real cluster they're set directly on the
 container instead (`deploy/k8s/deployment.yaml`, `DATABASE_URL` from a k8s Secret).
@@ -115,7 +116,7 @@ cluster, not a shared one.
 ## Open items
 
 - Caller identity is currently a trust-me `x-user-id` gRPC metadata header with no
-  token validation (`crates/server/src/auth.rs`). Replace with real auth before this
+  token validation (`bin/server/src/auth.rs`). Replace with real auth before this
   is reachable from outside a trusted network.
 - One active node per user is assumed by the proxy (`NodeProxy::client_for`); `ListNodes`
   already supports multiple, so this is a proxy-layer simplification, not a registry one.

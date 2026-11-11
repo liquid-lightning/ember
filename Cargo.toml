@@ -4,7 +4,7 @@ members = [
     "crates/proto",
     "crates/domain",
     "crates/orchestrator",
-    "crates/server",
+    "bin/server",
 ]
 
 [workspace.package]

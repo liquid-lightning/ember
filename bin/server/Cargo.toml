@@ -9,9 +9,9 @@ name = "ember-server"
 path = "src/main.rs"
 
 [dependencies]
-proto = { path = "../proto" }
-domain = { path = "../domain" }
-orchestrator = { path = "../orchestrator" }
+proto = { path = "../../crates/proto" }
+domain = { path = "../../crates/domain" }
+orchestrator = { path = "../../crates/orchestrator" }
 tonic = { workspace = true, features = ["tls-ring"] }
 tokio = { workspace = true }
 futures-core = "0.3"
