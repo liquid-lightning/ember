@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 
-/// CLI for ember-server: node lifecycle (Orchestrator) plus a few common CLN
+/// CLI for ember-server: node lifecycle (Scheduler) plus a few common CLN
 /// calls proxied straight through to the caller's node. Not a full CLN
 /// client - see proto/cln/node.proto for everything else `Node` exposes.
 #[derive(Parser)]

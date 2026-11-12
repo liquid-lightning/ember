@@ -1,4 +1,4 @@
-use orchestrator::{
+use scheduler::{
     build_certs_secret, build_service, build_stateful_set, CertBundle, NodeDeploymentSpec,
 };
 

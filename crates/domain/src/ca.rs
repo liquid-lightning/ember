@@ -65,7 +65,7 @@ impl CertificateAuthority {
     /// Issues a server certificate for the grpc endpoint CLN's
     /// `cln-grpc` plugin will present inside `node_id`'s pod, valid for
     /// the in-cluster DNS name the k8s `Service` built in the
-    /// `orchestrator` crate gives it.
+    /// `scheduler` crate gives it.
     pub fn issue_server_cert(
         &self,
         node_id: &str,

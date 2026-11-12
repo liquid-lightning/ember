@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "crates/proto",
     "crates/domain",
-    "crates/orchestrator",
+    "crates/scheduler",
     "bin/server",
     "bin/cli",
 ]

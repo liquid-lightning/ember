@@ -12,7 +12,7 @@ Rather than inventing a parallel schema, `ember` vendors that proto
 verbatim (`proto/cln/`, pinned to a specific CLN release — see
 `proto/cln/VENDORED.md`) and implements the same `Node` service itself,
 as a multi-tenant reverse proxy: each call is routed, per caller, to
-the real CLN pod for that user's node. `proto/ember/orchestrator.proto`
+the real CLN pod for that user's node. `proto/ember/scheduler.proto`
 is the only schema `ember` owns itself — node lifecycle
 (register/recover/status/list/delete).
 
@@ -25,7 +25,7 @@ bin/
 crates/
   proto/          tonic-build codegen over proto/, re-exports generated types
   domain/         mnemonic <-> hsm_secret derivation, CA + cert issuance, Postgres registry
-  orchestrator/   kube-rs: builds/applies/deletes the per-node Secret/Service/StatefulSet/PVC
+  scheduler/      kube-rs: builds/applies/deletes the per-node Secret/Service/StatefulSet/PVC
 infra/
   images/cln/     Dockerfile for the CLN pods (thin wrapper on elementsproject/lightningd)
   images/server/  Dockerfile for ember-server itself
@@ -78,9 +78,9 @@ plus a few common CLN calls proxied through to the caller's node (not full CLN
 coverage; see `proto/cln/node.proto` for everything else `Node` exposes):
 
 ```bash
-cargo run --package cli --bin ember-cli -- --user-id <id> register-node
+cargo run --package cli --bin ember-cli -- --user-id <id> register
 cargo run --package cli --bin ember-cli -- --user-id <id> list-nodes
-cargo run --package cli --bin ember-cli -- node-status <node-id>
+cargo run --package cli --bin ember-cli -- node-info <node-id>
 cargo run --package cli --bin ember-cli -- delete-node <node-id>
 cargo run --package cli --bin ember-cli -- --user-id <id> cln-getinfo
 ```

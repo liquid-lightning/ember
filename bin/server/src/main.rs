@@ -2,16 +2,16 @@ mod auth;
 mod channel_cache;
 mod config;
 mod node_proxy;
-mod orchestrator_service;
+mod scheduler_service;
 
 use std::sync::Arc;
 
 use channel_cache::ChannelCache;
 use domain::registry::Registry;
 use metrics_exporter_prometheus::PrometheusBuilder;
-use orchestrator::NodeOrchestrator;
 use proto::cln::node_server::NodeServer;
-use proto::ember::orchestrator::v1::orchestrator_server::OrchestratorServer;
+use proto::ember::scheduler::v1::scheduler_server::SchedulerServer;
+use scheduler::NodeScheduler;
 use tonic::transport::Server;
 use tower_http::trace::TraceLayer;
 
@@ -58,11 +58,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let k8s_client = kube::Client::try_default().await?;
-    let k8s = NodeOrchestrator::new(k8s_client);
+    let k8s = NodeScheduler::new(k8s_client);
 
     let node_proxy = node_proxy::NodeProxy::new(registry.clone(), channels);
-    let orchestrator_service =
-        orchestrator_service::OrchestratorService::new(registry, ca, k8s, config.clone());
+    let scheduler_service =
+        scheduler_service::SchedulerService::new(registry, ca, k8s, config.clone());
 
     tracing::info!(
         addr = %config.listen_addr,
@@ -74,7 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Server::builder()
         .layer(TraceLayer::new_for_grpc().on_request(record_request))
         .add_service(NodeServer::new(node_proxy))
-        .add_service(OrchestratorServer::new(orchestrator_service))
+        .add_service(SchedulerServer::new(scheduler_service))
         .serve(addr)
         .await?;
 

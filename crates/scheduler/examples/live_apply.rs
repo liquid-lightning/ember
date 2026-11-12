@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::Duration;
 
-use orchestrator::{CertBundle, NodeDeploymentSpec, NodeOrchestrator};
+use scheduler::{CertBundle, NodeDeploymentSpec, NodeScheduler};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -24,20 +24,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let client = kube::Client::try_default().await?;
-    let orchestrator = NodeOrchestrator::new(client);
+    let scheduler = NodeScheduler::new(client);
 
     println!("applying manifests for node {}...", spec.node_id);
-    orchestrator.create_node(&spec).await?;
+    scheduler.create_node(&spec).await?;
 
     println!("waiting for node to become ready...");
-    orchestrator
+    scheduler
         .wait_ready(&spec.node_id, &spec.namespace, Duration::from_secs(120))
         .await?;
     println!("node is ready");
 
-    let phase = orchestrator
-        .get_phase(&spec.node_id, &spec.namespace)
-        .await?;
+    let phase = scheduler.get_phase(&spec.node_id, &spec.namespace).await?;
     println!("phase: {phase:?}");
 
     Ok(())

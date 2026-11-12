@@ -5,7 +5,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .compile_protos(
             &[
                 "../../proto/cln/node.proto",
-                "../../proto/ember/orchestrator.proto",
+                "../../proto/ember/scheduler.proto",
             ],
             &["../../proto/cln", "../../proto/ember"],
         )?;

@@ -87,7 +87,7 @@ DATABASE_URL=postgres://ember:embertest@localhost:5533/ember
 # Kubernetes namespace ember-server manages nodes in.
 K8S_NAMESPACE=ember-nodes
 
-# Image tag the orchestrator uses when creating each node's StatefulSet.
+# Image tag the scheduler uses when creating each node's StatefulSet.
 CLN_IMAGE=ember/cln:v26.06.10
 
 # Name of the k8s Secret holding bitcoind RPC credentials, mounted into every node pod.

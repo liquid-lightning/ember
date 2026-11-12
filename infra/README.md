@@ -136,20 +136,20 @@ specific cert it is (verified against a real CLN container - see the root
 
 ### Per-node server certs - automatic, issued once per `Register`/`Recover`
 
-`OrchestratorService::provision_node` (`bin/server/src/orchestrator_service.rs`)
+`SchedulerService::provision_node` (`bin/server/src/scheduler_service.rs`)
 calls `ca.issue_server_cert(node_id, namespace)` for every newly registered
 or recovered node, with a SAN matching that node's in-cluster DNS name
 (`cln-<node_id>.<namespace>.svc.cluster.local`). The result ships to the pod
 as the `cln-<node_id>-certs` Secret (`ca.pem`, `ca-key.pem`, `server.pem`,
 `server-key.pem`, plus `hsm_secret`) - an init container copies all of it
-into the PVC before `lightningd` starts (`crates/orchestrator/src/manifests.rs`).
+into the PVC before `lightningd` starts (`crates/scheduler/src/manifests.rs`).
 Nothing to generate by hand; this happens every time you call `Register` or
 `Recover`, which `ember-cli register`/`ember-cli recover <mnemonic>` do for you.
 
 ### ember-server's own public listener - *not* automatic, not provided here
 
 `bin/server/src/main.rs` builds its `tonic::transport::Server` with no TLS
-configuration at all: the `Orchestrator` and `Node` gRPC services are served
+configuration at all: the `Scheduler` and `Node` gRPC services are served
 as plaintext on `:50051`, and caller identity is a trust-me `x-user-id`
 metadata header with no signature or token check (`bin/server/src/auth.rs` -
 also called out in the root README's "Open items"). That's fine inside a

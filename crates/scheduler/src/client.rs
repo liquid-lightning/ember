@@ -21,11 +21,11 @@ pub enum Error {
     Timeout(String),
 }
 
-pub struct NodeOrchestrator {
+pub struct NodeScheduler {
     client: Client,
 }
 
-impl NodeOrchestrator {
+impl NodeScheduler {
     pub fn new(client: Client) -> Self {
         Self { client }
     }

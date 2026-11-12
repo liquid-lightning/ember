@@ -1,7 +1,7 @@
 mod args;
 mod client;
 mod cln;
-mod orchestrator;
+mod scheduler;
 
 use clap::Parser;
 
@@ -25,14 +25,12 @@ async fn run(cli: Cli) -> Result<(), CliError> {
     let channel = client::connect(cli.addr).await?;
 
     match cli.command {
-        Command::GetChallenge => orchestrator::get_challenge(channel).await,
-        Command::Register => orchestrator::register(channel, &cli.user_id).await,
-        Command::Recover { mnemonic } => {
-            orchestrator::recover(channel, &cli.user_id, mnemonic).await
-        }
-        Command::NodeInfo { node_id } => orchestrator::node_info(channel, node_id).await,
-        Command::ListNodes => orchestrator::list_nodes(channel, &cli.user_id).await,
-        Command::DeleteNode { node_id } => orchestrator::delete_node(channel, node_id).await,
+        Command::GetChallenge => scheduler::get_challenge(channel).await,
+        Command::Register => scheduler::register(channel, &cli.user_id).await,
+        Command::Recover { mnemonic } => scheduler::recover(channel, &cli.user_id, mnemonic).await,
+        Command::NodeInfo { node_id } => scheduler::node_info(channel, node_id).await,
+        Command::ListNodes => scheduler::list_nodes(channel, &cli.user_id).await,
+        Command::DeleteNode { node_id } => scheduler::delete_node(channel, node_id).await,
         Command::ClnGetinfo => cln::getinfo(channel, &cli.user_id).await,
         Command::ClnListFunds { spent } => cln::list_funds(channel, &cli.user_id, spent).await,
         Command::ClnListPeers => cln::list_peers(channel, &cli.user_id).await,

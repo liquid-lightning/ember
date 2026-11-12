@@ -3,13 +3,13 @@ use std::sync::Arc;
 use bip39::Mnemonic;
 use domain::ca::CertificateAuthority;
 use domain::registry::{NewNode, Registry};
-use orchestrator::{CertBundle, NodeDeploymentSpec, NodeOrchestrator};
-use proto::ember::orchestrator::v1::orchestrator_server::Orchestrator;
-use proto::ember::orchestrator::v1::{
+use proto::ember::scheduler::v1::scheduler_server::Scheduler;
+use proto::ember::scheduler::v1::{
     ChallengeRequest, ChallengeResponse, DeleteNodeRequest, DeleteNodeResponse, ListNodesRequest,
     ListNodesResponse, NodeInfoRequest, NodeInfoResponse, NodePhase, NodeSummary, RecoveryRequest,
     RecoveryResponse, RegistrationRequest, RegistrationResponse,
 };
+use scheduler::{CertBundle, NodeDeploymentSpec, NodeScheduler};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use tonic::{Request, Response, Status};
@@ -18,18 +18,18 @@ use uuid::Uuid;
 use crate::auth;
 use crate::config::Config;
 
-pub struct OrchestratorService {
+pub struct SchedulerService {
     registry: Registry,
     ca: CertificateAuthority,
-    k8s: NodeOrchestrator,
+    k8s: NodeScheduler,
     config: Arc<Config>,
 }
 
-impl OrchestratorService {
+impl SchedulerService {
     pub fn new(
         registry: Registry,
         ca: CertificateAuthority,
-        k8s: NodeOrchestrator,
+        k8s: NodeScheduler,
         config: Arc<Config>,
     ) -> Self {
         Self {
@@ -74,9 +74,9 @@ impl OrchestratorService {
 
         let grpc_addr = format!(
             "{}.{}.svc.cluster.local:{}",
-            orchestrator::resource_name(&node_id_str),
+            scheduler::resource_name(&node_id_str),
             self.config.namespace,
-            orchestrator::GRPC_PORT
+            scheduler::GRPC_PORT
         );
 
         self.registry
@@ -86,7 +86,7 @@ impl OrchestratorService {
                 namespace: &self.config.namespace,
                 phase: db_phase(NodePhase::Provisioning),
                 grpc_addr: &grpc_addr,
-                cert_secret_ref: &orchestrator::secret_name(&node_id_str),
+                cert_secret_ref: &scheduler::secret_name(&node_id_str),
             })
             .await
             .map_err(internal)?;
@@ -96,7 +96,7 @@ impl OrchestratorService {
 }
 
 #[tonic::async_trait]
-impl Orchestrator for OrchestratorService {
+impl Scheduler for SchedulerService {
     async fn get_challenge(
         &self,
         _request: Request<ChallengeRequest>,
@@ -238,13 +238,13 @@ fn format_rfc3339(timestamp: OffsetDateTime) -> String {
         .unwrap_or_else(|_| timestamp.unix_timestamp().to_string())
 }
 
-fn proto_phase(phase: orchestrator::NodePhase) -> NodePhase {
+fn proto_phase(phase: scheduler::NodePhase) -> NodePhase {
     match phase {
-        orchestrator::NodePhase::Provisioning => NodePhase::Provisioning,
-        orchestrator::NodePhase::Running => NodePhase::Running,
+        scheduler::NodePhase::Provisioning => NodePhase::Provisioning,
+        scheduler::NodePhase::Running => NodePhase::Running,
         // A registry row with no matching StatefulSet is an anomaly
         // (e.g. a crash mid-create), not a clean "stopped" state.
-        orchestrator::NodePhase::NotFound => NodePhase::Failed,
+        scheduler::NodePhase::NotFound => NodePhase::Failed,
     }
 }
 

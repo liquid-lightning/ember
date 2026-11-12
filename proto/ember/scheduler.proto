@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package ember.orchestrator.v1;
+package ember.scheduler.v1;
 
-service Orchestrator {
+service Scheduler {
 	rpc GetChallenge(ChallengeRequest) returns (ChallengeResponse) {}
 	rpc Register(RegistrationRequest) returns (RegistrationResponse) {}
 	rpc Recover(RecoveryRequest) returns (RecoveryResponse) {}
