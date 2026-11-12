@@ -1,10 +1,12 @@
 syntax = "proto3";
+
 package ember.orchestrator.v1;
 
 service Orchestrator {
-	rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse) {}
-	rpc RecoverNode(RecoverNodeRequest) returns (RecoverNodeResponse) {}
-	rpc GetNodeStatus(GetNodeStatusRequest) returns (GetNodeStatusResponse) {}
+	rpc GetChallenge(ChallengeRequest) returns (ChallengeResponse) {}
+	rpc Register(RegistrationRequest) returns (RegistrationResponse) {}
+	rpc Recover(RecoveryRequest) returns (RecoveryResponse) {}
+	rpc GetNodeInfo(NodeInfoRequest) returns (NodeInfoResponse) {}
 	rpc ListNodes(ListNodesRequest) returns (ListNodesResponse) {}
 	rpc DeleteNode(DeleteNodeRequest) returns (DeleteNodeResponse) {}
 }
@@ -24,26 +26,49 @@ message NodeSummary {
 	string created_at = 3;
 }
 
-message RegisterNodeRequest {}
+message ChallengeRequest {}
 
-message RegisterNodeResponse {
+message ChallengeResponse {
+	bytes challenge = 1;
+}
+
+message RegistrationRequest {
+	string network = 1;
+	bytes challenge = 2;
+	bytes signature = 3;
+	bytes csr = 4;
+	string invite_code = 5;
+}
+
+message RegistrationResponse {
 	string node_id = 1;
 	string mnemonic = 2;
+	string device_cert = 3;
+	string device_key = 4;
+	string rune = 5;
+	bytes creds = 6;
 }
 
-message RecoverNodeRequest {
+message RecoveryRequest {
 	string mnemonic = 1;
+	bytes challenge = 2;
+	bytes signature = 3;
+	bytes csr = 4;
 }
 
-message RecoverNodeResponse {
+message RecoveryResponse {
+	string node_id = 1;
+	string device_cert = 2;
+	string device_key = 3;
+	string rune = 4;
+	bytes creds = 5;
+}
+
+message NodeInfoRequest {
 	string node_id = 1;
 }
 
-message GetNodeStatusRequest {
-	string node_id = 1;
-}
-
-message GetNodeStatusResponse {
+message NodeInfoResponse {
 	NodeSummary node = 1;
 }
 
