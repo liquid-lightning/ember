@@ -38,6 +38,44 @@ tasks:
       - "{{.COMPOSE}} down --volumes --rmi local"
       - rm -f {{.PID_FILE}} {{.LOG_FILE}}
 
+  # --- checks (what CI runs) ------------------------------------------------
+  # Cargo-only and side-effect-free, unlike `build` above (which touches
+  # Docker and starts a long-running server) - safe to run in CI or any
+  # throwaway checkout.
+
+  fmt:
+    desc: Format the whole Rust workspace.
+    cmds:
+      - cargo fmt --all
+
+  fmt-check:
+    desc: Check formatting without writing changes.
+    cmds:
+      - cargo fmt --all -- --check
+
+  lint:
+    desc: Clippy across every crate and binary, denying warnings.
+    cmds:
+      - cargo clippy --workspace --all-targets -- -D warnings
+
+  cargo-build:
+    desc: Build every crate and binary in the workspace.
+    cmds:
+      - cargo build --workspace --all-targets
+
+  test:
+    desc: Run the Rust test suite across the whole workspace.
+    cmds:
+      - cargo test --workspace
+
+  ci:
+    desc: Run everything CI runs, in the same order, to reproduce a CI failure locally.
+    cmds:
+      - task: fmt-check
+      - task: lint
+      - task: cargo-build
+      - task: test
+
   # --- internal helpers -----------------------------------------------------
 
   # Both use `bash -c` explicitly: Task's default (embedded, non-system)
