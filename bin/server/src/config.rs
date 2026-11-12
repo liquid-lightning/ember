@@ -74,9 +74,7 @@ fn env_bool(key: &str) -> bool {
 /// production, even if someone sets `DISABLE_MTLS` on the container by mistake.
 fn validate_mtls(environment: Environment, disable_mtls: bool) -> Result<(), String> {
     if disable_mtls && environment == Environment::Production {
-        return Err(
-            "DISABLE_MTLS cannot be set when ENVIRONMENT=production".to_string(),
-        );
+        return Err("DISABLE_MTLS cannot be set when ENVIRONMENT=production".to_string());
     }
     Ok(())
 }

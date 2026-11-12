@@ -7,8 +7,8 @@ use orchestrator::{CertBundle, NodeDeploymentSpec, NodeOrchestrator};
 use proto::ember::orchestrator::v1::orchestrator_server::Orchestrator;
 use proto::ember::orchestrator::v1::{
     ChallengeRequest, ChallengeResponse, DeleteNodeRequest, DeleteNodeResponse, ListNodesRequest,
-    ListNodesResponse, NodeInfoRequest, NodeInfoResponse, NodePhase, NodeSummary,
-    RecoveryRequest, RecoveryResponse, RegistrationRequest, RegistrationResponse,
+    ListNodesResponse, NodeInfoRequest, NodeInfoResponse, NodePhase, NodeSummary, RecoveryRequest,
+    RecoveryResponse, RegistrationRequest, RegistrationResponse,
 };
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;

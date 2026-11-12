@@ -13,7 +13,9 @@ pub async fn connect(addr: String) -> Result<Channel, CliError> {
 /// only reach this after `Command::requires_user_id` + `main`'s upfront
 /// check, so `user_id` is always present here.
 pub fn authed<T>(msg: T, user_id: &Option<String>) -> Result<Request<T>, CliError> {
-    let user_id = user_id.as_deref().expect("checked by main() before connecting");
+    let user_id = user_id
+        .as_deref()
+        .expect("checked by main() before connecting");
     let mut request = Request::new(msg);
     request
         .metadata_mut()
