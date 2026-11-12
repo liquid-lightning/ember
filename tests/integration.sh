@@ -12,6 +12,12 @@
 # Spins up disposable Postgres/bitcoind containers on the host via
 # plain `docker run` and tears them down on exit - it does not touch
 # any other container or Docker Desktop setting.
+#
+# Drives ember-server through ember-cli rather than grpcurl, so this
+# also doubles as a smoke test of the CLI. ember-cli prints responses
+# via Rust's `{:#?}` Debug, not JSON, so node_id/phase are scraped out
+# of that text (prost renders enum fields like `phase` by variant name,
+# e.g. `phase: Running,` - see crates/proto's generated Debug impl).
 set -euo pipefail
 
 EMBER_NAMESPACE="${EMBER_NAMESPACE:-ember-nodes}"
@@ -57,6 +63,11 @@ kubectl create secret generic bitcoind-credentials -n "$EMBER_NAMESPACE" \
     --from-literal=rpcuser=ember \
     --from-literal=rpcpassword=embertest >/dev/null
 
+echo "--- building ember-server and ember-cli ---"
+cargo build --package server --bin ember-server
+cargo build --package cli --bin ember-cli
+EMBER_CLI=./target/debug/ember-cli
+
 echo "--- starting ember-server ---"
 DATABASE_URL="postgres://ember:embertest@localhost:${PG_PORT}/ember" \
 K8S_NAMESPACE="$EMBER_NAMESPACE" \
@@ -64,46 +75,35 @@ CLN_IMAGE="$EMBER_IMAGE" \
 LIGHTNING_NETWORK=regtest \
 NODE_STORAGE_SIZE=256Mi \
 RUST_LOG=info \
-cargo run --package server --bin ember-server > /tmp/ember-integration-server.log 2>&1 &
+./target/debug/ember-server > /tmp/ember-integration-server.log 2>&1 &
 SERVER_PID=$!
 
-until grpcurl -plaintext -connect-timeout 1 localhost:50051 list >/dev/null 2>&1; do sleep 1; done
+until "$EMBER_CLI" --user-id "$EMBER_TEST_USER" list-nodes >/dev/null 2>&1; do sleep 1; done
 
-echo "--- Register ---"
-REGISTER_RESPONSE="$(grpcurl -plaintext -H "x-user-id: ${EMBER_TEST_USER}" \
-    -proto proto/ember/orchestrator.proto -import-path proto/ember \
-    localhost:50051 ember.orchestrator.v1.Orchestrator/Register)"
+echo "--- register ---"
+REGISTER_RESPONSE="$("$EMBER_CLI" --user-id "$EMBER_TEST_USER" register)"
 echo "$REGISTER_RESPONSE"
-NODE_ID="$(echo "$REGISTER_RESPONSE" | python3 -c 'import sys,json; print(json.load(sys.stdin)["nodeId"])')"
+NODE_ID="$(echo "$REGISTER_RESPONSE" | grep -oE 'node_id: "[^"]*"' | head -1 | cut -d'"' -f2)"
 
 echo "--- waiting for node $NODE_ID to become Running ---"
 deadline=$(( $(date +%s) + WAIT_FOR_RUNNING_SECONDS ))
 phase=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
-    phase="$(grpcurl -plaintext \
-        -proto proto/ember/orchestrator.proto -import-path proto/ember \
-        -d "{\"node_id\": \"${NODE_ID}\"}" \
-        localhost:50051 ember.orchestrator.v1.Orchestrator/GetNodeInfo \
-        | python3 -c 'import sys,json; print(json.load(sys.stdin)["node"]["phase"])')"
-    [ "$phase" = "NODE_PHASE_RUNNING" ] && break
+    phase="$("$EMBER_CLI" node-info "$NODE_ID" | grep -oE 'phase: [A-Za-z]+' | awk '{print $2}')"
+    [ "$phase" = "Running" ] && break
     sleep 3
 done
 
-if [ "$phase" != "NODE_PHASE_RUNNING" ]; then
+if [ "$phase" != "Running" ]; then
     echo "node never reached Running (last phase: $phase) - is $EMBER_IMAGE pullable by this cluster?" >&2
     exit 1
 fi
 
 echo "--- Getinfo through the proxy ---"
-grpcurl -plaintext -H "x-user-id: ${EMBER_TEST_USER}" \
-    -proto proto/cln/node.proto -import-path proto/cln \
-    localhost:50051 cln.Node/Getinfo
+"$EMBER_CLI" --user-id "$EMBER_TEST_USER" cln-getinfo
 
-echo "--- DeleteNode ---"
-grpcurl -plaintext \
-    -proto proto/ember/orchestrator.proto -import-path proto/ember \
-    -d "{\"node_id\": \"${NODE_ID}\"}" \
-    localhost:50051 ember.orchestrator.v1.Orchestrator/DeleteNode
+echo "--- delete-node ---"
+"$EMBER_CLI" delete-node "$NODE_ID"
 
 echo "--- confirming k8s cleanup ---"
 remaining="$(kubectl get statefulset,service,secret -n "$EMBER_NAMESPACE" -l "ember.dev/node-id=${NODE_ID}" --no-headers 2>/dev/null | wc -l)"
