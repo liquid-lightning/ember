@@ -1,7 +1,17 @@
-# Local dev stack: the services ember-server needs plus the two images under
-# infra/images, built straight from source. See dev/README.md for details and
-# caveats - in particular, `server` needs a reachable Kubernetes cluster and
-# `cln` runs standalone, outside ember's own orchestration.
+# Local dev stack: Postgres, bitcoind, and a standalone CLN node (built from
+# infra/images/cln - "standalone" meaning not wired into ember-server's own
+# registry/orchestration, which only manages nodes it creates itself via
+# RegisterNode against a real Kubernetes cluster).
+#
+# Deliberately does NOT run ember-server itself - it needs a Kubernetes
+# cluster reachable from wherever it runs, which a container can't assume
+# (verified: Docker Desktop's own cluster is only reachable from the host's
+# network namespace, not from inside another container, and `network_mode:
+# host` doesn't help on Mac unless Docker Desktop's "Enable host networking"
+# setting is on, which requires a restart that'd interrupt every other
+# container on this machine - declined). Run
+# `cargo run --package server --bin ember-server` on the host instead; it'll
+# pick these services up via dev/.env.example's defaults. See dev/README.md.
 #
 # `name` is set explicitly so this never shares a Compose project (and thus
 # container/volume names) with some other, unrelated repo that also happens
@@ -39,9 +49,6 @@ services:
       - "28443:18443"
       - "28444:18444"
 
-  # Standalone CLN node for poking at the image directly - not wired into
-  # ember-server's registry/orchestration, which only manages nodes it
-  # creates itself via RegisterNode against a real Kubernetes cluster.
   cln:
     build:
       context: ../infra/images/cln
@@ -58,39 +65,6 @@ services:
       - "19736:9736"
     volumes:
       - cln-data:/root/.lightning
-
-  # Needs a Kubernetes cluster reachable from inside the container to
-  # orchestrate nodes. Mounting your kubeconfig as-is only works if its
-  # cluster address resolves from containers too - verified it does NOT for
-  # Docker Desktop's "docker-desktop" context, whose server address is
-  # `https://127.0.0.1:<ephemeral-port>` (your host's loopback, not the
-  # container's). `kubectl config view --minify -o
-  # jsonpath='{.clusters[0].cluster.server}'` shows yours. If it's a
-  # 127.0.0.1/localhost address, skip this service and run
-  # `cargo run --package server --bin ember-server` on the host instead,
-  # where kubectl's own network namespace makes that address reachable.
-  server:
-    build:
-      context: ..
-      dockerfile: infra/images/server/Dockerfile
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      ENVIRONMENT: development
-      DISABLE_MTLS: "true"
-      DATABASE_URL: postgres://ember:embertest@postgres:5432/ember
-      K8S_NAMESPACE: ember-nodes
-      CLN_IMAGE: ember/cln:v26.06.10
-      BITCOIND_SECRET_NAME: bitcoind-credentials
-      LIGHTNING_NETWORK: regtest
-      RUST_LOG: info
-      KUBECONFIG: /root/.kube/config
-    volumes:
-      - ${HOME}/.kube/config:/root/.kube/config:ro
-    ports:
-      - "50051:50051"
-      - "9090:9090"
 
 volumes:
   postgres-data:

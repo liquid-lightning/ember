@@ -19,23 +19,34 @@ sets the same env vars directly on the container (see `infra/k8s/deployment.yaml
 docker compose -f dev/docker-compose.yml up -d
 ```
 
-Brings up Postgres, bitcoind, a standalone CLN node, and `ember-server` itself,
-building the latter two straight from `infra/images/`. The Compose project is
-explicitly named `dev-ember` (see the file's top comment) so it can't collide with
-some other, unrelated repo's compose file that also happens to live in a `dev/`
-directory - Compose defaults the project name to the directory's basename otherwise,
-and that collision will silently recreate someone else's containers. For the same
-reason, ports are deliberately off the common defaults (`5533` for Postgres,
-`28443`/`28444` for bitcoind, rather than `5432`/`18443`/`18444`) - but no port
-choice is collision-proof, so check `docker ps` before assuming these are free.
+Brings up Postgres, bitcoind, and a standalone CLN node, building the latter from
+`infra/images/`. The Compose project is explicitly named `dev-ember` (see the file's
+top comment) so it can't collide with some other, unrelated repo's compose file that
+also happens to live in a `dev/` directory - Compose defaults the project name to the
+directory's basename otherwise, and that collision will silently recreate someone
+else's containers. For the same reason, ports are deliberately off the common
+defaults (`5533` for Postgres, `28443`/`28444` for bitcoind, rather than
+`5432`/`18443`/`18444`) - but no port choice is collision-proof, so check `docker ps`
+before assuming these are free.
 
-`server` needs a Kubernetes cluster reachable from inside the container. Mounting
-your kubeconfig as-is only works if its cluster address also resolves from
-containers - it does **not** for Docker Desktop's "docker-desktop" context, whose
-address is `https://127.0.0.1:<ephemeral-port>` (that's the container's own loopback,
-not your host's). If `RegisterNode` fails with `client error (Connect)` in the
-`server` container's logs, that's why: run `cargo run --package server --bin
-ember-server` on the host instead, where that address is actually reachable.
+`ember-server` itself is **not** in this file - run it on the host instead:
+
+```bash
+cargo run --package server --bin ember-server
+```
+
+It needs a Kubernetes cluster reachable from wherever it runs, and a container can't
+assume that: Docker Desktop's own "docker-desktop" cluster, for example, has address
+`https://127.0.0.1:<ephemeral-port>` in your kubeconfig - the host's loopback, not a
+container's. Mounting the kubeconfig into a container doesn't change what that
+address means from inside it, so `RegisterNode` fails there with `client error
+(Connect)`. Running on the host sidesteps the problem entirely, since it shares your
+machine's actual network namespace - `cargo run` picks up Postgres/bitcoind from this
+compose file automatically via `dev/.env.example`'s defaults.
+
+(`network_mode: host` doesn't fix this on Mac either, unless Docker Desktop's
+"Enable host networking" setting - Settings → Resources → Network - is on, which
+requires a Desktop restart that'd interrupt every other container on the machine.)
 
 ## Variables
 
