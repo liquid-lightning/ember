@@ -116,6 +116,10 @@ docker build -t ember/server:latest -f infra/images/server/Dockerfile .
 kubectl apply -f infra/k8s/deployment.yaml
 ```
 
+See `infra/README.md` for the full walkthrough - image push steps, what
+each certificate is and which ones (almost all of them) are generated
+automatically rather than by hand, and how to verify the deployment.
+
 ## Testing
 
 ```bash
