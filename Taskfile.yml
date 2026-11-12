@@ -1,0 +1,81 @@
+version: "3"
+
+# Local dev stack orchestration. ember-server always runs as a host process,
+# never inside Compose - see dev/README.md for why (Kubernetes reachability
+# from containers doesn't work with this machine's Docker Desktop setup).
+
+vars:
+  COMPOSE: docker compose -f dev/docker-compose.yml
+  SERVER_BIN: ./target/debug/ember-server
+  PID_FILE: dev/.server.pid
+  LOG_FILE: dev/.server.log
+
+tasks:
+  up:
+    desc: Start the compose stack (Postgres/bitcoind/cln) and ember-server on the host.
+    cmds:
+      - test -f dev/.env || cp dev/.env.example dev/.env
+      - "{{.COMPOSE}} up -d --wait"
+      - task: start-server
+
+  build:
+    desc: Build the compose images and the server binary, then start everything.
+    cmds:
+      - "{{.COMPOSE}} build"
+      - cargo build --package server
+      - task: up
+
+  down:
+    desc: Stop ember-server and the compose stack (keeps volumes/data).
+    cmds:
+      - task: stop-server
+      - "{{.COMPOSE}} down"
+
+  clean:
+    desc: Stop everything and remove compose volumes and locally built images.
+    cmds:
+      - task: stop-server
+      - "{{.COMPOSE}} down --volumes --rmi local"
+      - rm -f {{.PID_FILE}} {{.LOG_FILE}}
+
+  # --- internal helpers -----------------------------------------------------
+
+  # Both use `bash -c` explicitly: Task's default (embedded, non-system)
+  # shell interpreter doesn't handle `&` backgrounding / `$!` correctly
+  # (verified: it wrote the literal string "g1" to the pid file instead of
+  # a pid), so these need a real shell's job control.
+  start-server:
+    internal: true
+    cmds:
+      - |
+        bash -c '
+          if [ -f {{.PID_FILE}} ] && kill -0 "$(cat {{.PID_FILE}})" 2>/dev/null; then
+            echo "ember-server already running (pid $(cat {{.PID_FILE}}))"
+            exit 0
+          fi
+          if [ ! -x {{.SERVER_BIN}} ]; then
+            echo "error: {{.SERVER_BIN}} not built - run \"task build\" instead" >&2
+            exit 1
+          fi
+          nohup {{.SERVER_BIN}} > {{.LOG_FILE}} 2>&1 &
+          echo $! > {{.PID_FILE}}
+          echo "ember-server started (pid $(cat {{.PID_FILE}})), logs: {{.LOG_FILE}}"
+        '
+
+  stop-server:
+    internal: true
+    cmds:
+      - |
+        bash -c '
+          if [ ! -f {{.PID_FILE}} ]; then
+            echo "ember-server not running (no pid file)"
+            exit 0
+          fi
+          PID="$(cat {{.PID_FILE}})"
+          if kill "$PID" 2>/dev/null; then
+            echo "stopped ember-server (pid $PID)"
+          else
+            echo "ember-server (pid $PID) was already stopped"
+          fi
+          rm -f {{.PID_FILE}}
+        '

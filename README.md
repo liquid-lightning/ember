@@ -31,8 +31,10 @@ infra/
   images/server/  Dockerfile for ember-server itself
   k8s/            namespace, RBAC, Deployment, and secret templates
 dev/
-  .env.example    template for local env vars; copy to dev/.env (gitignored)
-  README.md       what every env var does
+  .env.example      template for local env vars; copy to dev/.env (gitignored)
+  docker-compose.yml  Postgres/bitcoind/standalone CLN node for local dev
+  README.md         what every env var does
+Taskfile.yml      task up/build/down/clean - see "Running it locally"
 ```
 
 ## How a node comes to exist
@@ -62,6 +64,10 @@ kubectl create secret generic bitcoind-credentials -n ember-nodes \
 cp dev/.env.example dev/.env   # edit DATABASE_URL etc. for your machine; gitignored
 cargo run --package server --bin ember-server
 ```
+
+Or, with [`task`](https://taskfile.dev) installed, `task up` does the above (Postgres/
+bitcoind/cln via `dev/docker-compose.yml`, `ember-server` on the host) in one step -
+see `Taskfile.yml` for `build`/`down`/`clean` too.
 
 `ember-server` listens on `:50051` (gRPC) and `:9090` (Prometheus metrics) by default.
 
