@@ -69,10 +69,10 @@ SERVER_PID=$!
 
 until grpcurl -plaintext -connect-timeout 1 localhost:50051 list >/dev/null 2>&1; do sleep 1; done
 
-echo "--- RegisterNode ---"
+echo "--- Register ---"
 REGISTER_RESPONSE="$(grpcurl -plaintext -H "x-user-id: ${EMBER_TEST_USER}" \
     -proto proto/ember/orchestrator.proto -import-path proto/ember \
-    localhost:50051 ember.orchestrator.v1.Orchestrator/RegisterNode)"
+    localhost:50051 ember.orchestrator.v1.Orchestrator/Register)"
 echo "$REGISTER_RESPONSE"
 NODE_ID="$(echo "$REGISTER_RESPONSE" | python3 -c 'import sys,json; print(json.load(sys.stdin)["nodeId"])')"
 
@@ -83,7 +83,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
     phase="$(grpcurl -plaintext \
         -proto proto/ember/orchestrator.proto -import-path proto/ember \
         -d "{\"node_id\": \"${NODE_ID}\"}" \
-        localhost:50051 ember.orchestrator.v1.Orchestrator/GetNodeStatus \
+        localhost:50051 ember.orchestrator.v1.Orchestrator/GetNodeInfo \
         | python3 -c 'import sys,json; print(json.load(sys.stdin)["node"]["phase"])')"
     [ "$phase" = "NODE_PHASE_RUNNING" ] && break
     sleep 3
