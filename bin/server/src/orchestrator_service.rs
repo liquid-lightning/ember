@@ -6,9 +6,9 @@ use domain::registry::{NewNode, Registry};
 use orchestrator::{CertBundle, NodeDeploymentSpec, NodeOrchestrator};
 use proto::ember::orchestrator::v1::orchestrator_server::Orchestrator;
 use proto::ember::orchestrator::v1::{
-    DeleteNodeRequest, DeleteNodeResponse, GetNodeStatusRequest, GetNodeStatusResponse,
-    ListNodesRequest, ListNodesResponse, NodePhase, NodeSummary, RecoverNodeRequest,
-    RecoverNodeResponse, RegisterNodeRequest, RegisterNodeResponse,
+    ChallengeRequest, ChallengeResponse, DeleteNodeRequest, DeleteNodeResponse, ListNodesRequest,
+    ListNodesResponse, NodeInfoRequest, NodeInfoResponse, NodePhase, NodeSummary,
+    RecoveryRequest, RecoveryResponse, RegistrationRequest, RegistrationResponse,
 };
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
@@ -40,7 +40,7 @@ impl OrchestratorService {
         }
     }
 
-    /// Shared by `RegisterNode` and `RecoverNode`: both provision a
+    /// Shared by `Register` and `Recover`: both provision a
     /// fresh StatefulSet/Service/Secret seeded with a `hsm_secret`
     /// derived from a mnemonic — the only difference is where the
     /// mnemonic came from (freshly generated vs. client-supplied).
@@ -97,38 +97,57 @@ impl OrchestratorService {
 
 #[tonic::async_trait]
 impl Orchestrator for OrchestratorService {
-    async fn register_node(
+    async fn get_challenge(
         &self,
-        request: Request<RegisterNodeRequest>,
-    ) -> Result<Response<RegisterNodeResponse>, Status> {
+        _request: Request<ChallengeRequest>,
+    ) -> Result<Response<ChallengeResponse>, Status> {
+        Ok(Response::new(ChallengeResponse {
+            challenge: domain::challenge::generate(),
+        }))
+    }
+
+    async fn register(
+        &self,
+        request: Request<RegistrationRequest>,
+    ) -> Result<Response<RegistrationResponse>, Status> {
         let user_id = auth::user_id(&request)?;
         let mnemonic = domain::mnemonic::generate_mnemonic();
 
         let node_id = self.provision_node(&user_id, &mnemonic).await?;
 
-        Ok(Response::new(RegisterNodeResponse {
+        Ok(Response::new(RegistrationResponse {
             node_id,
             mnemonic: mnemonic.to_string(),
+            device_cert: String::new(),
+            device_key: String::new(),
+            rune: String::new(),
+            creds: Vec::new(),
         }))
     }
 
-    async fn recover_node(
+    async fn recover(
         &self,
-        request: Request<RecoverNodeRequest>,
-    ) -> Result<Response<RecoverNodeResponse>, Status> {
+        request: Request<RecoveryRequest>,
+    ) -> Result<Response<RecoveryResponse>, Status> {
         let user_id = auth::user_id(&request)?;
         let mnemonic = domain::mnemonic::parse_mnemonic(&request.into_inner().mnemonic)
             .map_err(|e| Status::invalid_argument(e.to_string()))?;
 
         let node_id = self.provision_node(&user_id, &mnemonic).await?;
 
-        Ok(Response::new(RecoverNodeResponse { node_id }))
+        Ok(Response::new(RecoveryResponse {
+            node_id,
+            device_cert: String::new(),
+            device_key: String::new(),
+            rune: String::new(),
+            creds: Vec::new(),
+        }))
     }
 
-    async fn get_node_status(
+    async fn get_node_info(
         &self,
-        request: Request<GetNodeStatusRequest>,
-    ) -> Result<Response<GetNodeStatusResponse>, Status> {
+        request: Request<NodeInfoRequest>,
+    ) -> Result<Response<NodeInfoResponse>, Status> {
         let id = parse_node_id(&request.into_inner().node_id)?;
         let record = self
             .registry
@@ -151,7 +170,7 @@ impl Orchestrator for OrchestratorService {
             let _ = self.registry.set_phase(id, phase_str).await;
         }
 
-        Ok(Response::new(GetNodeStatusResponse {
+        Ok(Response::new(NodeInfoResponse {
             node: Some(NodeSummary {
                 node_id: record.id.to_string(),
                 phase: phase as i32,
