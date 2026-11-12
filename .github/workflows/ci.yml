@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, build, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install Task
+        uses: arduino/setup-task@v2
+        with:
+          version: "3"
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Mirrors `task ci` so a local run reproduces this exactly.
+      - name: Check formatting
+        run: task fmt-check
+
+      - name: Lint
+        run: task lint
+
+      - name: Build workspace
+        run: task cargo-build
+
+      - name: Test
+        run: task test
+
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Build context is the repo root (not infra/images/server) since the
+      # image's own build stage runs `cargo build` over the whole workspace.
+      - name: Build ember-server image
+        run: docker build -f infra/images/server/Dockerfile -t ember-server:ci .
+
+      - name: Build cln image
+        run: docker build -t ember-cln:ci infra/images/cln
