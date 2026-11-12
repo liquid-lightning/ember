@@ -25,11 +25,12 @@ async fn run(cli: Cli) -> Result<(), CliError> {
     let channel = client::connect(cli.addr).await?;
 
     match cli.command {
-        Command::RegisterNode => orchestrator::register_node(channel, &cli.user_id).await,
-        Command::RecoverNode { mnemonic } => {
-            orchestrator::recover_node(channel, &cli.user_id, mnemonic).await
+        Command::GetChallenge => orchestrator::get_challenge(channel).await,
+        Command::Register => orchestrator::register(channel, &cli.user_id).await,
+        Command::Recover { mnemonic } => {
+            orchestrator::recover(channel, &cli.user_id, mnemonic).await
         }
-        Command::NodeStatus { node_id } => orchestrator::node_status(channel, node_id).await,
+        Command::NodeInfo { node_id } => orchestrator::node_info(channel, node_id).await,
         Command::ListNodes => orchestrator::list_nodes(channel, &cli.user_id).await,
         Command::DeleteNode { node_id } => orchestrator::delete_node(channel, node_id).await,
         Command::ClnGetinfo => cln::getinfo(channel, &cli.user_id).await,

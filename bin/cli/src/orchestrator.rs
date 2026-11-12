@@ -1,38 +1,59 @@
 use proto::ember::orchestrator::v1::orchestrator_client::OrchestratorClient;
 use proto::ember::orchestrator::v1::{
-    DeleteNodeRequest, GetNodeStatusRequest, ListNodesRequest, RecoverNodeRequest,
-    RegisterNodeRequest,
+    ChallengeRequest, DeleteNodeRequest, ListNodesRequest, NodeInfoRequest, RecoveryRequest,
+    RegistrationRequest,
 };
 use tonic::transport::Channel;
 use tonic::Request;
 
 use crate::client::{authed, CliError};
 
-pub async fn register_node(channel: Channel, user_id: &Option<String>) -> Result<(), CliError> {
+pub async fn get_challenge(channel: Channel) -> Result<(), CliError> {
     let mut client = OrchestratorClient::new(channel);
-    let request = authed(RegisterNodeRequest {}, user_id)?;
-    println!("{:#?}", client.register_node(request).await?.into_inner());
+    let request = Request::new(ChallengeRequest {});
+    println!("{:#?}", client.get_challenge(request).await?.into_inner());
     Ok(())
 }
 
-pub async fn recover_node(
+pub async fn register(channel: Channel, user_id: &Option<String>) -> Result<(), CliError> {
+    let mut client = OrchestratorClient::new(channel);
+    let request = authed(
+        RegistrationRequest {
+            network: String::new(),
+            challenge: Vec::new(),
+            signature: Vec::new(),
+            csr: Vec::new(),
+            invite_code: String::new(),
+        },
+        user_id,
+    )?;
+    println!("{:#?}", client.register(request).await?.into_inner());
+    Ok(())
+}
+
+pub async fn recover(
     channel: Channel,
     user_id: &Option<String>,
     mnemonic: String,
 ) -> Result<(), CliError> {
     let mut client = OrchestratorClient::new(channel);
-    let request = authed(RecoverNodeRequest { mnemonic }, user_id)?;
-    println!("{:#?}", client.recover_node(request).await?.into_inner());
+    let request = authed(
+        RecoveryRequest {
+            mnemonic,
+            challenge: Vec::new(),
+            signature: Vec::new(),
+            csr: Vec::new(),
+        },
+        user_id,
+    )?;
+    println!("{:#?}", client.recover(request).await?.into_inner());
     Ok(())
 }
 
-pub async fn node_status(channel: Channel, node_id: String) -> Result<(), CliError> {
+pub async fn node_info(channel: Channel, node_id: String) -> Result<(), CliError> {
     let mut client = OrchestratorClient::new(channel);
-    let request = Request::new(GetNodeStatusRequest { node_id });
-    println!(
-        "{:#?}",
-        client.get_node_status(request).await?.into_inner()
-    );
+    let request = Request::new(NodeInfoRequest { node_id });
+    println!("{:#?}", client.get_node_info(request).await?.into_inner());
     Ok(())
 }
 

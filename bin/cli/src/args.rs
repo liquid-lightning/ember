@@ -16,8 +16,8 @@ pub struct Cli {
     pub addr: String,
 
     /// Caller identity sent as the x-user-id metadata header. Required by
-    /// register-node, recover-node, list-nodes, and the cln-* commands;
-    /// node-status and delete-node don't check it (see bin/server/src/auth.rs).
+    /// register, recover, list-nodes, and the cln-* commands;
+    /// node-info and delete-node don't check it (see bin/server/src/auth.rs).
     #[arg(long, global = true, env = "EMBER_CLI_USER_ID")]
     pub user_id: Option<String>,
 
@@ -27,12 +27,15 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Get a fresh challenge nonce (shape parity with GL only --
+    /// nothing currently verifies a signature over it)
+    GetChallenge,
     /// Register a new node, returning its id and recovery mnemonic
-    RegisterNode,
+    Register,
     /// Recover a previously registered node from its mnemonic
-    RecoverNode { mnemonic: String },
+    Recover { mnemonic: String },
     /// Get a node's current status
-    NodeStatus { node_id: String },
+    NodeInfo { node_id: String },
     /// List nodes registered to the caller
     ListNodes,
     /// Delete a node
@@ -55,8 +58,8 @@ impl Command {
     pub fn requires_user_id(&self) -> bool {
         matches!(
             self,
-            Command::RegisterNode
-                | Command::RecoverNode { .. }
+            Command::Register
+                | Command::Recover { .. }
                 | Command::ListNodes
                 | Command::ClnGetinfo
                 | Command::ClnListFunds { .. }
