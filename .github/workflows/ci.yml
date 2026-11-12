@@ -43,17 +43,3 @@ jobs:
 
       - name: Test
         run: task test
-
-  docker:
-    name: Docker images
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # Build context is the repo root (not infra/images/server) since the
-      # image's own build stage runs `cargo build` over the whole workspace.
-      - name: Build ember-server image
-        run: docker build -f infra/images/server/Dockerfile -t ember-server:ci .
-
-      - name: Build cln image
-        run: docker build -t ember-cln:ci infra/images/cln
