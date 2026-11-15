@@ -27,9 +27,9 @@ spec:
             - name: K8S_NAMESPACE
               value: ember-nodes
             - name: CLN_IMAGE
-              value: ember/cln:v26.06.10
+              value: ember/cln:master-e3d2377
             - name: LIGHTNING_NETWORK
-              value: regtest
+              value: liquid-regtest
             - name: RUST_LOG
               value: info
             # Hostnames the public listener's own mTLS certificate covers -

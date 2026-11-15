@@ -4,7 +4,8 @@ Everything needed to build and run `ember` outside `cargo run`.
 
 ```
 images/
-  cln/        Dockerfile for the CLN pods (thin wrapper on elementsproject/lightningd)
+  cln/        Dockerfile for the CLN pods (built from source from a pinned commit
+               of a CLN fork that adds Liquid support - see its own header comment)
   server/     Dockerfile for ember-server itself
 k8s/
   ember/      namespace, RBAC, Deployment, and secret templates for ember-server
@@ -22,8 +23,8 @@ env var means - this doc only covers getting a real cluster running.
   optional: a kind/Docker-Desktop-style cluster usually can't pull a
   locally-built, unpushed image tag (see the root `README.md`'s note on this).
 - A reachable Postgres instance - ember doesn't deploy its own.
-- A reachable `bitcoind` with RPC enabled, for whichever network
-  (`regtest`/`signet`/`testnet`/`bitcoin`) you're running CLN nodes on.
+- A reachable `elementsd` with RPC enabled, for whichever network
+  (`liquid-regtest`/`liquid-testnet`/`liquid`) you're running CLN nodes on.
 - `docker` and `kubectl` on your machine. `cargo`/Rust only if you want to
   build `ember-cli` locally for the smoke test in step 6, instead of using a
   prebuilt binary.
@@ -35,9 +36,12 @@ Two images: the CLN node image (what every registered node's pod runs) and
 from (ECR, GCR, a private registry, etc).
 
 ```bash
-# CLN node image - build context is infra/images/cln itself
-docker build -t <registry>/ember-cln:v26.06.10 infra/images/cln
-docker push <registry>/ember-cln:v26.06.10
+# CLN node image - build context is infra/images/cln itself. Builds CLN from
+# source from a pinned fork commit (see the Dockerfile's header comment) -
+# expect this to take several minutes, not seconds, unlike pulling a
+# prebuilt tag.
+docker build -t <registry>/ember-cln:master-e3d2377 infra/images/cln
+docker push <registry>/ember-cln:master-e3d2377
 
 # ember-server - build context is the REPO ROOT, not infra/images/server,
 # since the Dockerfile's builder stage runs `cargo build` over the whole
@@ -46,10 +50,9 @@ docker build -t <registry>/ember-server:latest -f infra/images/server/Dockerfile
 docker push <registry>/ember-server:latest
 ```
 
-`v26.06.10` matches the CLN release `proto/cln/` is vendored from
-(`proto/cln/VENDORED.md`) - don't bump the image tag without re-vendoring the
-proto to match, or the wire format can drift from what the pod actually
-speaks.
+The CLN image's pinned commit should stay in sync with whatever `proto/cln/` is
+vendored from (`proto/cln/VENDORED.md`) - don't bump one without checking the other,
+or the wire format can drift from what the pod actually speaks.
 
 ## 2. Namespace and RBAC
 
@@ -74,17 +77,20 @@ create them imperatively so nothing with real credentials ever touches disk:
 kubectl create secret generic ember-database -n ember-nodes \
   --from-literal=url="postgres://<user>:<password>@<host>:5432/<db>"
 
+# Named "bitcoind-credentials" for historical reasons - CLN's own bcli plugin
+# only ever knows "bitcoin-rpc*" config keys regardless of chain, so this
+# secret's values point at the shared elementsd instance (see infra/k8s/elementsd/).
 kubectl create secret generic bitcoind-credentials -n ember-nodes \
-  --from-literal=rpcconnect=<bitcoind-host> \
-  --from-literal=rpcport=<bitcoind-rpc-port> \
-  --from-literal=rpcuser=<bitcoind-rpc-user> \
-  --from-literal=rpcpassword=<bitcoind-rpc-password>
+  --from-literal=rpcconnect=<elementsd-host> \
+  --from-literal=rpcport=<elementsd-rpc-port> \
+  --from-literal=rpcuser=<elementsd-rpc-user> \
+  --from-literal=rpcpassword=<elementsd-rpc-password>
 ```
 
 `ember-database`'s `url` key is what `infra/k8s/ember/deployment.yaml` wires into
 `DATABASE_URL`. `bitcoind-credentials` is mounted into *every* node pod
 ember-server creates (`BITCOIND_SECRET_NAME` in `dev/README.md`'s table) -
-one shared `bitcoind` backs every node, per the root README's architecture
+one shared `elementsd` backs every node, per the root README's architecture
 note.
 
 ## 4. Certificates

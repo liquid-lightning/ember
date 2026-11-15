@@ -19,15 +19,15 @@ sets the same env vars directly on the container (see `infra/k8s/ember/deploymen
 docker compose -f dev/docker-compose.yml up -d
 ```
 
-Brings up Postgres, bitcoind, and a standalone CLN node, building the latter from
-`infra/images/`. The Compose project is explicitly named `dev-ember` (see the file's
-top comment) so it can't collide with some other, unrelated repo's compose file that
-also happens to live in a `dev/` directory - Compose defaults the project name to the
-directory's basename otherwise, and that collision will silently recreate someone
-else's containers. For the same reason, ports are deliberately off the common
-defaults (`5533` for Postgres, `28443`/`28444` for bitcoind, rather than
-`5432`/`18443`/`18444`) - but no port choice is collision-proof, so check `docker ps`
-before assuming these are free.
+Brings up Postgres, elementsd (Liquid), and a standalone CLN node, building the
+latter from `infra/images/`. The Compose project is explicitly named `dev-ember`
+(see the file's top comment) so it can't collide with some other, unrelated repo's
+compose file that also happens to live in a `dev/` directory - Compose defaults the
+project name to the directory's basename otherwise, and that collision will
+silently recreate someone else's containers. For the same reason, ports are
+deliberately off the common defaults (`5533` for Postgres, `27040`/`27041` for
+elementsd) - but no port choice is collision-proof, so check `docker ps` before
+assuming these are free.
 
 `ember-server` itself is **not** in this file - run it on the host instead:
 
@@ -41,7 +41,7 @@ assume that: Docker Desktop's own "docker-desktop" cluster, for example, has add
 container's. Mounting the kubeconfig into a container doesn't change what that
 address means from inside it, so `RegisterNode` fails there with `client error
 (Connect)`. Running on the host sidesteps the problem entirely, since it shares your
-machine's actual network namespace - `cargo run` picks up Postgres/bitcoind from this
+machine's actual network namespace - `cargo run` picks up Postgres/elementsd from this
 compose file automatically via `dev/.env.example`'s defaults.
 
 (`network_mode: host` doesn't fix this on Mac either, unless Docker Desktop's
@@ -56,9 +56,9 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `DISABLE_MTLS` | no | `false` | Development only: skip mTLS to node pods. Startup fails if set with `ENVIRONMENT=production`. |
 | `DATABASE_URL` | yes | - | Postgres connection string for the node registry. |
 | `K8S_NAMESPACE` | no | `ember-nodes` | Kubernetes namespace ember-server manages nodes in. |
-| `CLN_IMAGE` | no | `ember/cln:v26.06.10` | Image tag used for each node's StatefulSet. |
-| `BITCOIND_SECRET_NAME` | no | `bitcoind-credentials` | Name of the k8s Secret holding bitcoind RPC credentials. |
-| `LIGHTNING_NETWORK` | no | `regtest` | Network CLN nodes are configured for. |
+| `CLN_IMAGE` | no | `ember/cln:master-e3d2377` | Image tag used for each node's StatefulSet. |
+| `BITCOIND_SECRET_NAME` | no | `bitcoind-credentials` | Name of the k8s Secret holding the chain backend's RPC credentials (named "bitcoind" for historical reasons; points at elementsd now). |
+| `LIGHTNING_NETWORK` | no | `liquid-regtest` | Network CLN nodes are configured for. |
 | `NODE_STORAGE_SIZE` | no | `1Gi` | PVC size requested for each node's StatefulSet. |
 | `NODE_STORAGE_CLASS` | no | cluster default | StorageClass for each node's PVC. |
 | `IDLE_REAP_INTERVAL_SECS` | no | `60` | How often the idle reaper checks for idle nodes. The idle timeout itself is a live DB setting - see `ember-cli set-idle-timeout`. |
@@ -89,14 +89,18 @@ DATABASE_URL=postgres://ember:embertest@localhost:5533/ember
 # Kubernetes namespace ember-server manages nodes in.
 K8S_NAMESPACE=ember-nodes
 
-# Image tag the scheduler uses when creating each node's StatefulSet.
-CLN_IMAGE=ember/cln:v26.06.10
+# Image tag the scheduler uses when creating each node's StatefulSet. Built from
+# a pinned commit of a CLN fork that adds Liquid support - see infra/images/cln/Dockerfile.
+CLN_IMAGE=ember/cln:master-e3d2377
 
-# Name of the k8s Secret holding bitcoind RPC credentials, mounted into every node pod.
+# Name of the k8s Secret holding the chain backend's RPC credentials, mounted into
+# every node pod. Named "bitcoind" for historical reasons - CLN's own bcli plugin
+# only ever knows "bitcoin-rpc*" config keys regardless of which chain it's pointed
+# at, so this secret's values now point at the shared elementsd (Liquid) instance.
 BITCOIND_SECRET_NAME=bitcoind-credentials
 
-# Lightning network CLN nodes are configured for (regtest/signet/testnet/bitcoin).
-LIGHTNING_NETWORK=regtest
+# Lightning network CLN nodes are configured for (liquid-regtest/liquid-testnet/liquid).
+LIGHTNING_NETWORK=liquid-regtest
 
 # PVC size requested for each node's StatefulSet.
 NODE_STORAGE_SIZE=1Gi

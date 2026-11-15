@@ -9,7 +9,7 @@
 # reachable first; see README.md's note on local-registry access for
 # kind-based clusters).
 #
-# Spins up disposable Postgres/bitcoind containers on the host via
+# Spins up disposable Postgres/elementsd containers on the host via
 # plain `docker run` and tears them down on exit - it does not touch
 # any other container or Docker Desktop setting.
 #
@@ -21,7 +21,7 @@
 set -euo pipefail
 
 EMBER_NAMESPACE="${EMBER_NAMESPACE:-ember-nodes}"
-EMBER_IMAGE="${EMBER_IMAGE:-ember/cln:v26.06.10}"
+EMBER_IMAGE="${EMBER_IMAGE:-ember/cln:master-e3d2377}"
 EMBER_TEST_USER="${EMBER_TEST_USER:-integration-test-user}"
 WAIT_FOR_RUNNING_SECONDS="${WAIT_FOR_RUNNING_SECONDS:-180}"
 
@@ -29,28 +29,31 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 PG_CONTAINER="ember-it-postgres"
-BITCOIND_CONTAINER="ember-it-bitcoind"
+ELEMENTSD_CONTAINER="ember-it-elementsd"
 SERVER_PID=""
 
 cleanup() {
     echo "--- cleaning up ---"
     [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
-    docker rm -f "$PG_CONTAINER" "$BITCOIND_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f "$PG_CONTAINER" "$ELEMENTSD_CONTAINER" >/dev/null 2>&1 || true
     kubectl delete namespace "$EMBER_NAMESPACE" --wait=false >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-echo "--- starting disposable Postgres and bitcoind ---"
-docker rm -f "$PG_CONTAINER" "$BITCOIND_CONTAINER" >/dev/null 2>&1 || true
+echo "--- building disposable elementsd image ---"
+docker build -q -t ember/elementsd:it infra/k8s/elementsd >/dev/null
+
+echo "--- starting disposable Postgres and elementsd ---"
+docker rm -f "$PG_CONTAINER" "$ELEMENTSD_CONTAINER" >/dev/null 2>&1 || true
 docker run -d --name "$PG_CONTAINER" -P \
     -e POSTGRES_USER=ember -e POSTGRES_PASSWORD=embertest -e POSTGRES_DB=ember \
     postgres:17 >/dev/null
-docker run -d --name "$BITCOIND_CONTAINER" -P \
-    bitcoin/bitcoin:28.1 -regtest=1 -server=1 -rpcbind=0.0.0.0 -rpcallowip=0.0.0.0/0 \
-    -rpcuser=ember -rpcpassword=embertest -printtoconsole=1 >/dev/null
+docker run -d --name "$ELEMENTSD_CONTAINER" -P \
+    ember/elementsd:it -chain=liquid-regtest -server=1 -rpcbind=0.0.0.0 -rpcallowip=0.0.0.0/0 \
+    -rpcuser=ember -rpcpassword=embertest -rpcport=7041 -printtoconsole=1 >/dev/null
 
 PG_PORT="$(docker port "$PG_CONTAINER" 5432/tcp | cut -d: -f2)"
-BITCOIND_RPC_PORT="$(docker port "$BITCOIND_CONTAINER" 18443/tcp | cut -d: -f2)"
+ELEMENTSD_RPC_PORT="$(docker port "$ELEMENTSD_CONTAINER" 7041/tcp | cut -d: -f2)"
 
 until docker exec "$PG_CONTAINER" pg_isready -U ember >/dev/null 2>&1; do sleep 1; done
 
@@ -59,7 +62,7 @@ kubectl create namespace "$EMBER_NAMESPACE" >/dev/null 2>&1 || true
 kubectl delete secret bitcoind-credentials -n "$EMBER_NAMESPACE" >/dev/null 2>&1 || true
 kubectl create secret generic bitcoind-credentials -n "$EMBER_NAMESPACE" \
     --from-literal=rpcconnect=host.docker.internal \
-    --from-literal=rpcport="$BITCOIND_RPC_PORT" \
+    --from-literal=rpcport="$ELEMENTSD_RPC_PORT" \
     --from-literal=rpcuser=ember \
     --from-literal=rpcpassword=embertest >/dev/null
 
@@ -72,7 +75,7 @@ echo "--- starting ember-server ---"
 DATABASE_URL="postgres://ember:embertest@localhost:${PG_PORT}/ember" \
 K8S_NAMESPACE="$EMBER_NAMESPACE" \
 CLN_IMAGE="$EMBER_IMAGE" \
-LIGHTNING_NETWORK=regtest \
+LIGHTNING_NETWORK=liquid-regtest \
 NODE_STORAGE_SIZE=256Mi \
 RUST_LOG=info \
 ./target/debug/ember-server > /tmp/ember-integration-server.log 2>&1 &

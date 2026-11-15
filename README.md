@@ -2,7 +2,7 @@
 
 A Rust gRPC service that provisions and manages persistent, per-user
 Core Lightning (CLN) nodes in Kubernetes, backed by a shared external
-`bitcoind`.
+`elementsd` (Liquid).
 
 ## Why it's built this way
 
@@ -27,12 +27,14 @@ crates/
   domain/         mnemonic <-> hsm_secret derivation, CA + cert issuance, Postgres registry
   scheduler/      kube-rs: builds/applies/deletes the per-node Secret/Service/StatefulSet/PVC
 infra/
-  images/cln/     Dockerfile for the CLN pods (thin wrapper on elementsproject/lightningd)
+  images/cln/     Dockerfile for the CLN pods (built from source from a pinned
+                   commit of a CLN fork that adds Liquid support - see the
+                   Dockerfile's own header comment)
   images/server/  Dockerfile for ember-server itself
-  k8s/            namespace, RBAC, Deployment, and secret templates
+  k8s/            namespace, RBAC, Deployment, and secret templates (ember/ and elementsd/)
 dev/
   .env.example      template for local env vars; copy to dev/.env (gitignored)
-  docker-compose.yml  Postgres/bitcoind/standalone CLN node for local dev
+  docker-compose.yml  Postgres/elementsd/standalone CLN node for local dev
   README.md         what every env var does
 Taskfile.yml      task up/build/down/clean - see "Running it locally"
 ```
@@ -53,10 +55,13 @@ Taskfile.yml      task up/build/down/clean - see "Running it locally"
 ## Running it locally
 
 Requirements: a reachable Kubernetes cluster (`kubectl config current-context`), a
-Postgres instance, and a reachable `bitcoind` (regtest is fine for development).
+Postgres instance, and a reachable `elementsd` (Liquid regtest is fine for development).
 
 ```bash
 kubectl create namespace ember-nodes
+# Named "bitcoind-credentials" for historical reasons - CLN's own bcli plugin
+# only ever knows "bitcoin-rpc*" config keys regardless of chain, so this
+# secret's values point at the shared elementsd instance.
 kubectl create secret generic bitcoind-credentials -n ember-nodes \
   --from-literal=rpcconnect=<host> --from-literal=rpcport=<port> \
   --from-literal=rpcuser=<user> --from-literal=rpcpassword=<password>
@@ -66,7 +71,7 @@ cargo run --package server --bin ember-server
 ```
 
 Or, with [`task`](https://taskfile.dev) installed, `task up` does the above (Postgres/
-bitcoind/cln via `dev/docker-compose.yml`, `ember-server` on the host) in one step -
+elementsd/cln via `dev/docker-compose.yml`, `ember-server` on the host) in one step -
 see `Taskfile.yml` for `build`/`down`/`clean` too.
 
 `ember-server` listens on `:50051` (gRPC) and `:9090` (Prometheus metrics) by default.
@@ -95,10 +100,12 @@ Every setting is an env var (`bin/server/src/config.rs`). For local dev,
 what each var does and defaults to. In a real cluster they're set directly on the
 container instead (`infra/k8s/ember/deployment.yaml`, `DATABASE_URL` from a k8s Secret).
 
-Build the CLN image before registering any nodes — the StatefulSet references it by tag:
+Build the CLN image before registering any nodes — the StatefulSet references it by
+tag. This builds CLN from source from a pinned fork commit (see the Dockerfile's
+header comment) and takes several minutes, not seconds:
 
 ```bash
-docker build -t ember/cln:v26.06.10 infra/images/cln
+docker build -t ember/cln:master-e3d2377 infra/images/cln
 ```
 
 If your cluster's nodes don't share your local Docker image cache (true for Docker
@@ -135,7 +142,7 @@ docker run -d --name ember-postgres-test -p 5433:5432 \
 EMBER_TEST_DATABASE_URL="postgres://ember:embertest@localhost:5433/ember" cargo test --package domain
 ```
 
-`tests/integration.sh` spins up a disposable local registry + regtest `bitcoind` +
+`tests/integration.sh` spins up a disposable local registry + regtest `elementsd` +
 Postgres, builds and pushes the CLN image, and drives `RegisterNode` → wait for
 `Running` → `Getinfo` through the proxy → `DeleteNode` → confirm cleanup against
 whatever cluster your current `kubectl` context points at. Point it at a throwaway
@@ -176,3 +183,14 @@ header any more:
   its one node. Not needed until there's more than one permission level to scope.
 - CLN's channel state itself isn't recoverable from a mnemonic alone — only on-chain
   funds are. `RecoverNode` restores wallet key material, not channels.
+- `infra/images/cln` builds CLN from a pinned commit of a third-party fork
+  (`git@github.com:MarkCherepovskyi/lightning.git`, branch `master`) rather than an
+  upstream release tag — upstream Core Lightning has no Liquid/Elements chain support
+  at all (confirmed directly: `elementsproject/lightningd` rejects `--network=liquid-*`
+  outright). That same repo's `liquid-merged` branch was tried first and rejected:
+  its unrelated asset-channel work carried several independent, build- and
+  startup-breaking bugs in the one commit tested (down to a DB table a core wallet-init
+  path queries unconditionally on every startup, with no migration in that branch's
+  history to create it) — `master` has the Liquid chainparams support ember actually
+  needs without any of that. Upgrading/security-patching this image means re-vetting
+  against that fork's own history, not just bumping a version string.

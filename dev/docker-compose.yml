@@ -1,7 +1,7 @@
-# Local dev stack: Postgres, bitcoind, and a standalone CLN node (built from
-# infra/images/cln - "standalone" meaning not wired into ember-server's own
-# registry/orchestration, which only manages nodes it creates itself via
-# RegisterNode against a real Kubernetes cluster).
+# Local dev stack: Postgres, elementsd (Liquid), and a standalone CLN node
+# (built from infra/images/cln - "standalone" meaning not wired into
+# ember-server's own registry/orchestration, which only manages nodes it
+# creates itself via RegisterNode against a real Kubernetes cluster).
 #
 # Deliberately does NOT run ember-server itself - it needs a Kubernetes
 # cluster reachable from wherever it runs, which a container can't assume
@@ -35,29 +35,32 @@ services:
       timeout: 2s
       retries: 30
 
-  bitcoind:
-    image: bitcoin/bitcoin:28.1
+  elementsd:
+    build:
+      context: ../infra/k8s/elementsd
     command:
-      - -regtest=1
+      - -chain=liquid-regtest
       - -server=1
       - -rpcbind=0.0.0.0
       - -rpcallowip=0.0.0.0/0
       - -rpcuser=ember
       - -rpcpassword=embertest
+      - -rpcport=7041
+      - -validatepegin=0
       - -printtoconsole=1
     ports:
-      - "28443:18443"
-      - "28444:18444"
+      - "27040:7040"
+      - "27041:7041"
 
   cln:
     build:
       context: ../infra/images/cln
     depends_on:
-      - bitcoind
+      - elementsd
     environment:
-      LIGHTNINGD_NETWORK: regtest
-      BITCOIN_RPCCONNECT: bitcoind
-      BITCOIN_RPCPORT: "18443"
+      LIGHTNINGD_NETWORK: liquid-regtest
+      BITCOIN_RPCCONNECT: elementsd
+      BITCOIN_RPCPORT: "7041"
       BITCOIN_RPCUSER: ember
       BITCOIN_RPCPASSWORD: embertest
     ports:

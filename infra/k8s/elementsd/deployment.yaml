@@ -39,14 +39,17 @@ spec:
           image: ember/elementsd:latest
           command:
             - elementsd
-            - -chain=liquidtestnet
+            # This cluster is a local/test deployment, not a real Liquid
+            # testnet rollout - regtest conveniently also matches CLN's own
+            # --network=liquid-regtest string exactly (no hyphenation
+            # mismatch, unlike testnet's liquidtestnet/liquid-testnet).
+            - -chain=liquid-regtest
             - -datadir=/data
             - -printtoconsole
             - -server=1
             - -txindex=1
             - -validatepegin=0
             - -fallbackfee=0.00001
-            - -dbcache=1024
             - -port=7040
             - -rpcport=7041
             - -rpcbind=0.0.0.0
