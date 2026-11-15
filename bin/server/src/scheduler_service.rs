@@ -359,6 +359,7 @@ fn proto_phase(phase: scheduler::NodePhase) -> NodePhase {
     match phase {
         scheduler::NodePhase::Provisioning => NodePhase::Provisioning,
         scheduler::NodePhase::Running => NodePhase::Running,
+        scheduler::NodePhase::Stopped => NodePhase::Stopped,
         // A registry row with no matching StatefulSet is an anomaly
         // (e.g. a crash mid-create), not a clean "stopped" state.
         scheduler::NodePhase::NotFound => NodePhase::Failed,

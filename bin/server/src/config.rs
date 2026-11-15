@@ -32,6 +32,15 @@ pub struct Config {
     /// `main.rs`'s `ServerTlsConfig`) — whatever DNS name mobile clients
     /// and `ember-client` actually dial.
     pub listener_sans: Vec<String>,
+    /// How often the idle reaper (`idle_reaper.rs`) checks for nodes past
+    /// the idle timeout. The timeout itself is a live DB setting
+    /// (`Registry::idle_timeout`, controlled by `ember-cli
+    /// set-idle-timeout`), not a `Config` value — this is only the tick
+    /// interval.
+    pub idle_reap_interval: std::time::Duration,
+    /// How long `node_proxy`'s wake path waits for a scaled-down node's
+    /// pod to become ready again before failing the triggering call.
+    pub node_wake_timeout: std::time::Duration,
 }
 
 impl Config {
@@ -61,6 +70,8 @@ impl Config {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect(),
+            idle_reap_interval: duration_secs_env("IDLE_REAP_INTERVAL_SECS", 60)?,
+            node_wake_timeout: duration_secs_env("NODE_WAKE_TIMEOUT_SECS", 30)?,
         })
     }
 }
@@ -71,6 +82,13 @@ fn required(key: &str) -> Result<String, String> {
 
 fn or_default(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+fn duration_secs_env(key: &str, default_secs: u64) -> Result<std::time::Duration, String> {
+    or_default(key, &default_secs.to_string())
+        .parse::<u64>()
+        .map(std::time::Duration::from_secs)
+        .map_err(|e| format!("{key} must be an integer number of seconds: {e}"))
 }
 
 fn env_bool(key: &str) -> bool {
@@ -106,5 +124,24 @@ mod tests {
     fn mtls_enabled_allowed_in_either_environment() {
         assert!(validate_mtls(Environment::Development, false).is_ok());
         assert!(validate_mtls(Environment::Production, false).is_ok());
+    }
+
+    #[test]
+    fn duration_secs_env_falls_back_to_default_when_unset() {
+        let key = "EMBER_TEST_DURATION_SECS_ENV_UNSET";
+        std::env::remove_var(key);
+        assert_eq!(
+            duration_secs_env(key, 42).unwrap(),
+            std::time::Duration::from_secs(42)
+        );
+    }
+
+    #[test]
+    fn duration_secs_env_rejects_non_integer_values() {
+        let key = "EMBER_TEST_DURATION_SECS_ENV_INVALID";
+        std::env::set_var(key, "not-a-number");
+        let err = duration_secs_env(key, 42).unwrap_err();
+        assert!(err.contains(key));
+        std::env::remove_var(key);
     }
 }

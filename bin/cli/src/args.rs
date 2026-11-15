@@ -65,6 +65,19 @@ pub enum Command {
         #[arg(long, default_value = "app-key.pem")]
         out_key: std::path::PathBuf,
     },
+    /// Changes the idle-shutdown threshold (default 900s / 15 min):
+    /// ember-server scales a node's pod to 0 replicas after this long with
+    /// no proxied CLN RPC, and back up on next use. Read live by the idle
+    /// reaper on every tick - no server restart needed. Talks to the
+    /// database directly, not to ember-server's gRPC endpoint.
+    SetIdleTimeout {
+        /// Postgres connection string ember-server itself uses
+        /// (`DATABASE_URL`)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// New idle timeout, in seconds.
+        seconds: i32,
+    },
 }
 
 impl Command {

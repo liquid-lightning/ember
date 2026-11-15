@@ -4,48 +4,6 @@ use uuid::Uuid;
 
 use crate::ca::{CertError, CertificateAuthority};
 
-const CREATE_TABLE_SQL: &str = r#"
-CREATE TABLE IF NOT EXISTS nodes (
-    id uuid PRIMARY KEY,
-    user_id text NOT NULL,
-    namespace text NOT NULL,
-    phase text NOT NULL,
-    grpc_addr text NOT NULL,
-    cert_secret_ref text NOT NULL,
-    auth_pubkey bytea,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-)
-"#;
-
-/// Additive, so it's safe to run against a `nodes` table created before
-/// `auth_pubkey` existed — `CREATE TABLE IF NOT EXISTS` above wouldn't pick
-/// up a column added to the definition after the table already exists.
-const ADD_AUTH_PUBKEY_COLUMN_SQL: &str =
-    "ALTER TABLE nodes ADD COLUMN IF NOT EXISTS auth_pubkey bytea";
-
-/// `node_id` is this registration's recovery identity (see `domain::auth`):
-/// one node per key by construction (a fresh key is minted per
-/// registration), so a plain unique index is enough to look a node up by
-/// it on `Recover`, with no risk of two live rows colliding.
-const CREATE_AUTH_PUBKEY_INDEX_SQL: &str = r#"
-CREATE UNIQUE INDEX IF NOT EXISTS nodes_auth_pubkey_idx ON nodes (auth_pubkey)
-    WHERE auth_pubkey IS NOT NULL
-"#;
-
-/// A single-row table: `id` defaults to (and is constrained to) `true`,
-/// so at most one CA can ever be stored. This is ember's own long-lived
-/// signing identity, not a node record, but it rides on the same pool
-/// since there's nothing else for it to share storage with yet.
-const CREATE_CA_TABLE_SQL: &str = r#"
-CREATE TABLE IF NOT EXISTS ca (
-    id boolean PRIMARY KEY DEFAULT true,
-    ca_cert_pem text NOT NULL,
-    ca_key_pem text NOT NULL,
-    CONSTRAINT ca_singleton CHECK (id)
-)
-"#;
-
 #[derive(Debug, thiserror::Error)]
 pub enum LoadCaError {
     #[error(transparent)]
@@ -68,6 +26,9 @@ pub struct NodeRecord {
     pub auth_pubkey: Option<Vec<u8>>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+    /// Last time a proxied CLN RPC touched this node (see
+    /// `touch_activity`) — what the idle reaper scales down against.
+    pub last_active_at: OffsetDateTime,
 }
 
 pub struct NewNode<'a> {
@@ -91,42 +52,14 @@ impl Registry {
         Ok(Self { pool })
     }
 
-    /// Creates the `nodes` table if it doesn't already exist. There's
-    /// exactly one table with no foreign keys, so a hand-rolled
-    /// `CREATE TABLE IF NOT EXISTS` is enough — no migration framework.
-    /// `CREATE TABLE IF NOT EXISTS` isn't safe against two callers
-    /// racing each other (the Postgres catalog insert it does under
-    /// the hood can still collide), which matters here since multiple
-    /// `ember-server` replicas may call this concurrently on boot. An
-    /// advisory lock serializes it.
-    pub async fn migrate(&self) -> Result<(), sqlx::Error> {
-        const MIGRATION_LOCK_KEY: i64 = 0x656d6265725f6462; // "ember_db" in hex, arbitrary but fixed
-
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("SELECT pg_advisory_lock($1)")
-            .bind(MIGRATION_LOCK_KEY)
-            .execute(&mut *conn)
-            .await?;
-
-        let result = async {
-            sqlx::query(CREATE_TABLE_SQL).execute(&mut *conn).await?;
-            sqlx::query(ADD_AUTH_PUBKEY_COLUMN_SQL)
-                .execute(&mut *conn)
-                .await?;
-            sqlx::query(CREATE_AUTH_PUBKEY_INDEX_SQL)
-                .execute(&mut *conn)
-                .await?;
-            sqlx::query(CREATE_CA_TABLE_SQL).execute(&mut *conn).await?;
-            Ok(())
-        }
-        .await;
-
-        sqlx::query("SELECT pg_advisory_unlock($1)")
-            .bind(MIGRATION_LOCK_KEY)
-            .execute(&mut *conn)
-            .await?;
-
-        result
+    /// Runs every `.sql` file under `migrations/` that hasn't already been
+    /// applied, tracked in sqlx's own `_sqlx_migrations` table. Safe to call
+    /// on every boot, from any number of concurrent `ember-server`
+    /// replicas — sqlx's Postgres migrator takes its own advisory lock for
+    /// the duration, same guarantee the old hand-rolled lock gave, just
+    /// built in.
+    pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
+        sqlx::migrate!().run(&self.pool).await
     }
 
     /// Returns ember's CA, generating and persisting one on first run.
@@ -163,9 +96,9 @@ impl Registry {
     pub async fn insert(&self, node: NewNode<'_>) -> Result<NodeRecord, sqlx::Error> {
         sqlx::query_as::<_, NodeRecord>(
             r#"
-            INSERT INTO nodes (id, user_id, namespace, phase, grpc_addr, cert_secret_ref, auth_pubkey)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING id, user_id, namespace, phase, grpc_addr, cert_secret_ref, auth_pubkey, created_at, updated_at
+            INSERT INTO nodes (id, user_id, namespace, phase, grpc_addr, cert_secret_ref, auth_pubkey, last_active_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+            RETURNING id, user_id, namespace, phase, grpc_addr, cert_secret_ref, auth_pubkey, created_at, updated_at, last_active_at
             "#,
         )
         .bind(node.id)
@@ -213,6 +146,70 @@ impl Registry {
             .bind(id)
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+
+    /// Bumps `last_active_at` to now. Called on every proxied CLN RPC (see
+    /// `node_proxy::NodeProxy::client_for`) — the only thing that counts as
+    /// "activity" for idle-shutdown purposes; `GetNodeInfo`/`ListNodes` do
+    /// not call this.
+    pub async fn touch_activity(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE nodes SET last_active_at = now() WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Registry-recorded `running` nodes whose last activity predates
+    /// `cutoff` — what the idle reaper scales to 0.
+    pub async fn list_running_idle_since(
+        &self,
+        cutoff: OffsetDateTime,
+    ) -> Result<Vec<NodeRecord>, sqlx::Error> {
+        sqlx::query_as::<_, NodeRecord>(
+            "SELECT * FROM nodes WHERE phase = 'running' AND last_active_at < $1",
+        )
+        .bind(cutoff)
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Idle-shutdown threshold, read fresh by the idle reaper every tick so
+    /// a change via `ember-cli set-idle-timeout` takes effect without
+    /// restarting ember-server. Defaults to 900s (15 min) on first read
+    /// against a fresh database.
+    pub async fn idle_timeout(&self) -> Result<std::time::Duration, sqlx::Error> {
+        if let Some(secs) = self.read_idle_timeout_secs().await? {
+            return Ok(std::time::Duration::from_secs(secs as u64));
+        }
+        sqlx::query(
+            "INSERT INTO settings (idle_timeout_secs) VALUES (900) ON CONFLICT (id) DO NOTHING",
+        )
+        .execute(&self.pool)
+        .await?;
+        let secs = self
+            .read_idle_timeout_secs()
+            .await?
+            .expect("a row now exists, ours or a concurrent winner's");
+        Ok(std::time::Duration::from_secs(secs as u64))
+    }
+
+    async fn read_idle_timeout_secs(&self) -> Result<Option<i32>, sqlx::Error> {
+        sqlx::query_scalar("SELECT idle_timeout_secs FROM settings LIMIT 1")
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// What `ember-cli set-idle-timeout <seconds>` calls.
+    pub async fn set_idle_timeout(&self, secs: i32) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO settings (id, idle_timeout_secs) VALUES (true, $1)
+             ON CONFLICT (id) DO UPDATE SET idle_timeout_secs = $1",
+        )
+        .bind(secs)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 }
@@ -282,5 +279,116 @@ mod tests {
         let second = registry.load_or_create_ca().await.unwrap();
         assert_eq!(first.ca_cert_pem(), second.ca_cert_pem());
         assert_eq!(first.ca_key_pem(), second.ca_key_pem());
+    }
+
+    #[tokio::test]
+    async fn touch_activity_updates_last_active_at() {
+        let Some(database_url) = test_database_url() else {
+            eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
+            return;
+        };
+        let registry = Registry::connect(&database_url).await.unwrap();
+        registry.migrate().await.unwrap();
+
+        let id = Uuid::new_v4();
+        let inserted = registry
+            .insert(NewNode {
+                id,
+                user_id: "user-activity",
+                namespace: "ember-nodes",
+                phase: "running",
+                grpc_addr: "cln-activity.ember-nodes.svc.cluster.local:9736",
+                cert_secret_ref: "cln-activity-certs",
+                auth_pubkey: &[0x03u8; 33],
+            })
+            .await
+            .unwrap();
+
+        registry.touch_activity(id).await.unwrap();
+        let touched = registry.get(id).await.unwrap().unwrap();
+        assert!(touched.last_active_at >= inserted.last_active_at);
+
+        registry.delete(id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_running_idle_since_only_returns_running_nodes_past_cutoff() {
+        let Some(database_url) = test_database_url() else {
+            eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
+            return;
+        };
+        let registry = Registry::connect(&database_url).await.unwrap();
+        registry.migrate().await.unwrap();
+
+        let stale_id = Uuid::new_v4();
+        let fresh_id = Uuid::new_v4();
+        registry
+            .insert(NewNode {
+                id: stale_id,
+                user_id: "user-stale",
+                namespace: "ember-nodes",
+                phase: "running",
+                grpc_addr: "cln-stale.ember-nodes.svc.cluster.local:9736",
+                cert_secret_ref: "cln-stale-certs",
+                auth_pubkey: &[0x04u8; 33],
+            })
+            .await
+            .unwrap();
+        registry
+            .insert(NewNode {
+                id: fresh_id,
+                user_id: "user-fresh",
+                namespace: "ember-nodes",
+                phase: "running",
+                grpc_addr: "cln-fresh.ember-nodes.svc.cluster.local:9736",
+                cert_secret_ref: "cln-fresh-certs",
+                auth_pubkey: &[0x05u8; 33],
+            })
+            .await
+            .unwrap();
+
+        // Backdate the stale node's activity - no public setter exists for
+        // an arbitrary timestamp, so reach into the row directly for this
+        // test's purposes only.
+        sqlx::query("UPDATE nodes SET last_active_at = now() - interval '1 hour' WHERE id = $1")
+            .bind(stale_id)
+            .execute(&registry.pool)
+            .await
+            .unwrap();
+
+        let cutoff = OffsetDateTime::now_utc() - std::time::Duration::from_secs(60);
+        let idle = registry.list_running_idle_since(cutoff).await.unwrap();
+        let idle_ids: Vec<Uuid> = idle.iter().map(|n| n.id).collect();
+
+        assert!(idle_ids.contains(&stale_id));
+        assert!(!idle_ids.contains(&fresh_id));
+
+        registry.delete(stale_id).await.unwrap();
+        registry.delete(fresh_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_defaults_to_900_and_set_idle_timeout_updates_it() {
+        let Some(database_url) = test_database_url() else {
+            eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
+            return;
+        };
+        let registry = Registry::connect(&database_url).await.unwrap();
+        registry.migrate().await.unwrap();
+
+        // Either this is a fresh DB (default applies) or a prior test run
+        // already set a value - either way, idle_timeout() must succeed and
+        // set_idle_timeout() must be reflected back.
+        let _ = registry.idle_timeout().await.unwrap();
+
+        registry.set_idle_timeout(123).await.unwrap();
+        assert_eq!(
+            registry.idle_timeout().await.unwrap(),
+            std::time::Duration::from_secs(123)
+        );
+
+        // Restore the documented default so other tests/manual runs against
+        // this same database aren't left with a surprising value.
+        registry.set_idle_timeout(900).await.unwrap();
     }
 }

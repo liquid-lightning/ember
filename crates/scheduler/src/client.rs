@@ -21,6 +21,7 @@ pub enum Error {
     Timeout(String),
 }
 
+#[derive(Clone)]
 pub struct NodeScheduler {
     client: Client,
 }
@@ -78,6 +79,23 @@ impl NodeScheduler {
         let pvcs: Api<PersistentVolumeClaim> = Api::namespaced(self.client.clone(), namespace);
         ignore_not_found(pvcs.delete(&pvc_name(node_id), &dp).await)?;
 
+        Ok(())
+    }
+
+    /// Patches `.spec.replicas` directly, leaving PVC/Secret/Service
+    /// untouched. Used by the idle reaper (`replicas = 0`) and
+    /// `node_proxy`'s wake path (`replicas = 1`). A merge patch to a single
+    /// field is idempotent — redundant concurrent calls are harmless.
+    pub async fn scale(&self, node_id: &str, namespace: &str, replicas: i32) -> Result<(), Error> {
+        let statefulsets: Api<StatefulSet> = Api::namespaced(self.client.clone(), namespace);
+        let patch = serde_json::json!({ "spec": { "replicas": replicas } });
+        statefulsets
+            .patch(
+                &resource_name(node_id),
+                &PatchParams::default(),
+                &Patch::Merge(patch),
+            )
+            .await?;
         Ok(())
     }
 

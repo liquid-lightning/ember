@@ -29,3 +29,4 @@ dotenvy = "0.15.7"
 x509-parser = "0.18.1"
 hex = "0.4"
 rcgen = "0.14.10"
+sqlx = { version = "0.8", default-features = false }

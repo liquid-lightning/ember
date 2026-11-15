@@ -61,6 +61,8 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `LIGHTNING_NETWORK` | no | `regtest` | Network CLN nodes are configured for. |
 | `NODE_STORAGE_SIZE` | no | `1Gi` | PVC size requested for each node's StatefulSet. |
 | `NODE_STORAGE_CLASS` | no | cluster default | StorageClass for each node's PVC. |
+| `IDLE_REAP_INTERVAL_SECS` | no | `60` | How often the idle reaper checks for idle nodes. The idle timeout itself is a live DB setting - see `ember-cli set-idle-timeout`. |
+| `NODE_WAKE_TIMEOUT_SECS` | no | `30` | How long to wait for a woken node's pod to become ready before failing the triggering call. |
 | `LISTEN_ADDR` | no | `0.0.0.0:50051` | Address the gRPC service listens on. |
 | `METRICS_ADDR` | no | `0.0.0.0:9090` | Address the Prometheus metrics endpoint listens on. |
 | `RUST_LOG` | no | (off) | Log level/filter for `tracing_subscriber`. |
@@ -101,6 +103,15 @@ NODE_STORAGE_SIZE=1Gi
 
 # Optional. StorageClass for each node's PVC; leave unset to use the cluster default.
 # NODE_STORAGE_CLASS=
+
+# How often (seconds) the idle reaper checks for nodes past the idle
+# timeout. The timeout itself is a live DB setting, not an env var - see
+# `ember-cli set-idle-timeout` (default 900s / 15 min).
+IDLE_REAP_INTERVAL_SECS=60
+
+# Seconds to wait for a scaled-down node's pod to become ready again before
+# failing a proxied call that triggered an automatic wake.
+NODE_WAKE_TIMEOUT_SECS=30
 
 # Address ember-server's gRPC service listens on.
 LISTEN_ADDR=0.0.0.0:50051

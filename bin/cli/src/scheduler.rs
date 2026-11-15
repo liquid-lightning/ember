@@ -30,6 +30,14 @@ pub async fn gen_app_cert(
     Ok(())
 }
 
+pub async fn set_idle_timeout(database_url: &str, seconds: i32) -> Result<(), CliError> {
+    let registry = domain::registry::Registry::connect(database_url).await?;
+    registry.migrate().await?;
+    registry.set_idle_timeout(seconds).await?;
+    println!("idle timeout set to {seconds}s");
+    Ok(())
+}
+
 pub async fn get_challenge(channel: Channel) -> Result<(), CliError> {
     let mut client = SchedulerClient::new(channel);
     // No real node_id to hand in from this CLI (see the note on

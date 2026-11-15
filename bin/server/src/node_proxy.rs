@@ -3,12 +3,15 @@
 // the request/response types are the vendored CLN ones, so no field
 // translation happens here beyond stripping the caller's own metadata.
 use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
 
-use domain::registry::Registry;
+use domain::registry::{NodeRecord, Registry};
 use futures_core::Stream;
 use proto::cln::node_client::NodeClient;
 use proto::cln::node_server::Node;
 use proto::cln::*;
+use scheduler::NodeScheduler;
 use tonic::transport::Channel;
 use tonic::{Request, Response, Status};
 
@@ -17,16 +20,29 @@ use crate::channel_cache::ChannelCache;
 
 pub struct NodeProxy {
     registry: Registry,
-    channels: ChannelCache,
+    channels: Arc<ChannelCache>,
+    k8s: NodeScheduler,
+    wake_timeout: Duration,
 }
 
 impl NodeProxy {
-    pub fn new(registry: Registry, channels: ChannelCache) -> Self {
-        Self { registry, channels }
+    pub fn new(
+        registry: Registry,
+        channels: Arc<ChannelCache>,
+        k8s: NodeScheduler,
+        wake_timeout: Duration,
+    ) -> Self {
+        Self {
+            registry,
+            channels,
+            k8s,
+            wake_timeout,
+        }
     }
 
     /// Resolves the node the caller's own device certificate identifies
-    /// (see `auth::device_node_id`) and returns a client connected to it.
+    /// (see `auth::device_node_id`), waking it first if it's been idled
+    /// down, and returns a client connected to it.
     async fn client_for<T>(&self, request: &Request<T>) -> Result<NodeClient<Channel>, Status> {
         let id = auth::device_node_id(request)?;
         let node = self
@@ -36,8 +52,40 @@ impl NodeProxy {
             .map_err(|e| Status::internal(e.to_string()))?
             .ok_or_else(|| Status::not_found("no node registered for this device"))?;
 
+        // The registry's *stored* phase, not a live k8s call — checking
+        // live phase on every single proxied RPC would add a k8s API round
+        // trip to the hot path. This is only correct as long as `wake`
+        // below and the idle reaper (`idle_reaper.rs`) keep it in sync.
+        if node.phase == "stopped" {
+            self.wake(&node).await?;
+        }
+
+        // Best-effort: counts this call as activity whether the node was
+        // already running or was just woken, so a freshly-woken node isn't
+        // immediately eligible for the next reaper tick.
+        let _ = self.registry.touch_activity(id).await;
+
         let channel = self.channels.get_or_connect(&node.grpc_addr).await?;
         Ok(NodeClient::new(channel))
+    }
+
+    /// Scales `node`'s StatefulSet back to 1 replica and blocks until
+    /// CLN's gRPC port is accepting connections again. `node.grpc_addr` is
+    /// the StatefulSet's own Service DNS name, not a pod IP, so it's still
+    /// correct after this returns — no re-fetch needed.
+    async fn wake(&self, node: &NodeRecord) -> Result<(), Status> {
+        let node_id = node.id.to_string();
+        self.k8s
+            .scale(&node_id, &node.namespace, 1)
+            .await
+            .map_err(|e| Status::unavailable(format!("waking node: {e}")))?;
+        self.k8s
+            .wait_ready(&node_id, &node.namespace, self.wake_timeout)
+            .await
+            .map_err(|e| Status::unavailable(format!("node did not wake up in time: {e}")))?;
+        self.channels.evict(&node.grpc_addr);
+        let _ = self.registry.set_phase(node.id, "running").await;
+        Ok(())
     }
 }
 

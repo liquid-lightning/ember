@@ -1,6 +1,7 @@
 mod auth;
 mod channel_cache;
 mod config;
+mod idle_reaper;
 mod node_proxy;
 mod scheduler_service;
 
@@ -43,7 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     registry.migrate().await?;
     let ca = registry.load_or_create_ca().await?;
 
-    let channels = if config.disable_mtls {
+    let channels = Arc::new(if config.disable_mtls {
         tracing::warn!(
             "DISABLE_MTLS is set - connecting to node pods without mTLS (development only)"
         );
@@ -55,7 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             client_cert.key_pem,
             ca.ca_cert_pem().to_string(),
         )
-    };
+    });
 
     let k8s_client = kube::Client::try_default().await?;
     let k8s = NodeScheduler::new(k8s_client);
@@ -76,7 +77,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .client_ca_root(Certificate::from_pem(ca.ca_cert_pem()))
         .client_auth_optional(false);
 
-    let node_proxy = node_proxy::NodeProxy::new(registry.clone(), channels);
+    let node_proxy = node_proxy::NodeProxy::new(
+        registry.clone(),
+        channels.clone(),
+        k8s.clone(),
+        config.node_wake_timeout,
+    );
+
+    tokio::spawn(idle_reaper::run(
+        registry.clone(),
+        k8s.clone(),
+        channels.clone(),
+        config.clone(),
+    ));
+
     let scheduler_service =
         scheduler_service::SchedulerService::new(registry, ca, k8s, config.clone());
 

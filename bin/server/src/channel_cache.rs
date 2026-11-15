@@ -73,4 +73,13 @@ impl ChannelCache {
     fn cached(&self, grpc_addr: &str) -> Option<Channel> {
         self.channels.read().unwrap().get(grpc_addr).cloned()
     }
+
+    /// Drops any cached connection to `grpc_addr`. The Service DNS name
+    /// never changes across a scale 0->1 cycle, but the pod behind it does
+    /// — evicting guarantees the next `get_or_connect` dials fresh rather
+    /// than depending on tonic's own reconnect timing for a user-facing
+    /// wait (see `node_proxy::NodeProxy::wake`).
+    pub fn evict(&self, grpc_addr: &str) {
+        self.channels.write().unwrap().remove(grpc_addr);
+    }
 }

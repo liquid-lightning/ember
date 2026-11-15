@@ -28,6 +28,14 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         return scheduler::gen_app_cert(database_url, out_cert, out_key).await;
     }
 
+    if let Command::SetIdleTimeout {
+        database_url,
+        seconds,
+    } = &cli.command
+    {
+        return scheduler::set_idle_timeout(database_url, *seconds).await;
+    }
+
     if cli.command.requires_user_id() && cli.user_id.is_none() {
         return Err("this command requires --user-id (or EMBER_CLI_USER_ID)".into());
     }
@@ -45,5 +53,6 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::ClnListFunds { spent } => cln::list_funds(channel, &cli.user_id, spent).await,
         Command::ClnListPeers => cln::list_peers(channel, &cli.user_id).await,
         Command::GenAppCert { .. } => unreachable!("handled before connecting"),
+        Command::SetIdleTimeout { .. } => unreachable!("handled before connecting"),
     }
 }
