@@ -12,9 +12,25 @@ CREATE TABLE IF NOT EXISTS nodes (
     phase text NOT NULL,
     grpc_addr text NOT NULL,
     cert_secret_ref text NOT NULL,
+    auth_pubkey bytea,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 )
+"#;
+
+/// Additive, so it's safe to run against a `nodes` table created before
+/// `auth_pubkey` existed — `CREATE TABLE IF NOT EXISTS` above wouldn't pick
+/// up a column added to the definition after the table already exists.
+const ADD_AUTH_PUBKEY_COLUMN_SQL: &str =
+    "ALTER TABLE nodes ADD COLUMN IF NOT EXISTS auth_pubkey bytea";
+
+/// `node_id` is this registration's recovery identity (see `domain::auth`):
+/// one node per key by construction (a fresh key is minted per
+/// registration), so a plain unique index is enough to look a node up by
+/// it on `Recover`, with no risk of two live rows colliding.
+const CREATE_AUTH_PUBKEY_INDEX_SQL: &str = r#"
+CREATE UNIQUE INDEX IF NOT EXISTS nodes_auth_pubkey_idx ON nodes (auth_pubkey)
+    WHERE auth_pubkey IS NOT NULL
 "#;
 
 /// A single-row table: `id` defaults to (and is constrained to) `true`,
@@ -46,6 +62,10 @@ pub struct NodeRecord {
     pub phase: String,
     pub grpc_addr: String,
     pub cert_secret_ref: String,
+    /// Compressed secp256k1 pubkey proven at registration/recovery time
+    /// (see `domain::auth`); `Recover` looks a node up by this. `None` only
+    /// for rows inserted before this column existed.
+    pub auth_pubkey: Option<Vec<u8>>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -57,6 +77,7 @@ pub struct NewNode<'a> {
     pub phase: &'a str,
     pub grpc_addr: &'a str,
     pub cert_secret_ref: &'a str,
+    pub auth_pubkey: &'a [u8],
 }
 
 #[derive(Clone)]
@@ -89,6 +110,12 @@ impl Registry {
 
         let result = async {
             sqlx::query(CREATE_TABLE_SQL).execute(&mut *conn).await?;
+            sqlx::query(ADD_AUTH_PUBKEY_COLUMN_SQL)
+                .execute(&mut *conn)
+                .await?;
+            sqlx::query(CREATE_AUTH_PUBKEY_INDEX_SQL)
+                .execute(&mut *conn)
+                .await?;
             sqlx::query(CREATE_CA_TABLE_SQL).execute(&mut *conn).await?;
             Ok(())
         }
@@ -136,9 +163,9 @@ impl Registry {
     pub async fn insert(&self, node: NewNode<'_>) -> Result<NodeRecord, sqlx::Error> {
         sqlx::query_as::<_, NodeRecord>(
             r#"
-            INSERT INTO nodes (id, user_id, namespace, phase, grpc_addr, cert_secret_ref)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            RETURNING id, user_id, namespace, phase, grpc_addr, cert_secret_ref, created_at, updated_at
+            INSERT INTO nodes (id, user_id, namespace, phase, grpc_addr, cert_secret_ref, auth_pubkey)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id, user_id, namespace, phase, grpc_addr, cert_secret_ref, auth_pubkey, created_at, updated_at
             "#,
         )
         .bind(node.id)
@@ -147,6 +174,7 @@ impl Registry {
         .bind(node.phase)
         .bind(node.grpc_addr)
         .bind(node.cert_secret_ref)
+        .bind(node.auth_pubkey)
         .fetch_one(&self.pool)
         .await
     }
@@ -158,13 +186,17 @@ impl Registry {
             .await
     }
 
-    pub async fn list_by_user(&self, user_id: &str) -> Result<Vec<NodeRecord>, sqlx::Error> {
-        sqlx::query_as::<_, NodeRecord>(
-            "SELECT * FROM nodes WHERE user_id = $1 ORDER BY created_at",
-        )
-        .bind(user_id)
-        .fetch_all(&self.pool)
-        .await
+    /// Looks a node up by the auth pubkey proven at its registration — how
+    /// `Recover` finds the existing node to reattach to instead of
+    /// provisioning a disjoint new one.
+    pub async fn get_by_auth_pubkey(
+        &self,
+        auth_pubkey: &[u8],
+    ) -> Result<Option<NodeRecord>, sqlx::Error> {
+        sqlx::query_as::<_, NodeRecord>("SELECT * FROM nodes WHERE auth_pubkey = $1")
+            .bind(auth_pubkey)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     pub async fn set_phase(&self, id: Uuid, phase: &str) -> Result<(), sqlx::Error> {
@@ -203,6 +235,7 @@ mod tests {
         registry.migrate().await.unwrap();
 
         let id = Uuid::new_v4();
+        let auth_pubkey = [0x02u8; 33];
         let inserted = registry
             .insert(NewNode {
                 id,
@@ -211,6 +244,7 @@ mod tests {
                 phase: "provisioning",
                 grpc_addr: "cln-demo.ember-nodes.svc.cluster.local:9736",
                 cert_secret_ref: "cln-demo-certs",
+                auth_pubkey: &auth_pubkey,
             })
             .await
             .unwrap();
@@ -220,8 +254,12 @@ mod tests {
         let fetched = registry.get(id).await.unwrap().expect("must exist");
         assert_eq!(fetched.user_id, "user-1");
 
-        let listed = registry.list_by_user("user-1").await.unwrap();
-        assert!(listed.iter().any(|n| n.id == id));
+        let by_pubkey = registry
+            .get_by_auth_pubkey(&auth_pubkey)
+            .await
+            .unwrap()
+            .expect("must be found by auth_pubkey");
+        assert_eq!(by_pubkey.id, id);
 
         registry.set_phase(id, "running").await.unwrap();
         let updated = registry.get(id).await.unwrap().unwrap();

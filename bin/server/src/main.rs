@@ -12,7 +12,7 @@ use metrics_exporter_prometheus::PrometheusBuilder;
 use proto::cln::node_server::NodeServer;
 use proto::ember::scheduler::v1::scheduler_server::SchedulerServer;
 use scheduler::NodeScheduler;
-use tonic::transport::Server;
+use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
 use tower_http::trace::TraceLayer;
 
 use config::Config;
@@ -60,6 +60,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let k8s_client = kube::Client::try_default().await?;
     let k8s = NodeScheduler::new(k8s_client);
 
+    // Every caller — mobile clients and `ember-client`'s own baked-in
+    // pre-auth "app" identity alike — must present a cert chaining to this
+    // same CA before a request reaches any handler. `auth::device_node_id`
+    // then reads *which* identity that cert carries; `Register`/`Recover`
+    // don't need to (any cert valid enough to open the connection is
+    // enough for those, per `domain::ca::CertificateAuthority::issue_app_cert`'s
+    // docs).
+    let listener_cert = ca.issue_listener_cert(config.listener_sans.clone())?;
+    let tls = ServerTlsConfig::new()
+        .identity(Identity::from_pem(
+            listener_cert.cert_pem,
+            listener_cert.key_pem,
+        ))
+        .client_ca_root(Certificate::from_pem(ca.ca_cert_pem()))
+        .client_auth_optional(false);
+
     let node_proxy = node_proxy::NodeProxy::new(registry.clone(), channels);
     let scheduler_service =
         scheduler_service::SchedulerService::new(registry, ca, k8s, config.clone());
@@ -72,6 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     Server::builder()
+        .tls_config(tls)?
         .layer(TraceLayer::new_for_grpc().on_request(record_request))
         .add_service(NodeServer::new(node_proxy))
         .add_service(SchedulerServer::new(scheduler_service))

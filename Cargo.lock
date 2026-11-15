@@ -2915,11 +2915,13 @@ dependencies = [
  "domain",
  "dotenvy",
  "futures-core",
+ "hex",
  "http",
  "kube",
  "metrics",
  "metrics-exporter-prometheus",
  "proto",
+ "rcgen",
  "scheduler",
  "time",
  "tokio",
@@ -2928,6 +2930,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "x509-parser",
 ]
 
 [[package]]

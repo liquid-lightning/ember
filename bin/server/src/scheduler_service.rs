@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use bip39::Mnemonic;
 use domain::ca::CertificateAuthority;
@@ -9,6 +11,7 @@ use proto::ember::scheduler::v1::{
     ListNodesResponse, NodeInfoRequest, NodeInfoResponse, NodePhase, NodeSummary, RecoveryRequest,
     RecoveryResponse, RegistrationRequest, RegistrationResponse,
 };
+use rcgen::ExtendedKeyUsagePurpose;
 use scheduler::{CertBundle, NodeDeploymentSpec, NodeScheduler};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
@@ -18,11 +21,28 @@ use uuid::Uuid;
 use crate::auth;
 use crate::config::Config;
 
+/// How long a `GetChallenge` nonce stays redeemable. Short enough that a
+/// leaked/logged challenge is useless well before anyone could act on it;
+/// long enough to cover a slow mobile round trip through CSR generation.
+const CHALLENGE_TTL: Duration = Duration::from_secs(300);
+
+struct PendingChallenge {
+    challenge: Vec<u8>,
+    issued_at: Instant,
+}
+
 pub struct SchedulerService {
     registry: Registry,
     ca: CertificateAuthority,
     k8s: NodeScheduler,
     config: Arc<Config>,
+    /// Keyed by the claimed `node_id` (auth pubkey) from `GetChallenge`,
+    /// consumed (single use) by the matching `Register`/`Recover` call.
+    /// In-memory and per-replica is fine: a challenge is only ever redeemed
+    /// moments after it's issued, by the same client that just asked for
+    /// it, so losing pending challenges on a restart or load-balancing
+    /// across replicas just means a harmless retry, never an auth bypass.
+    challenges: Mutex<HashMap<Vec<u8>, PendingChallenge>>,
 }
 
 impl SchedulerService {
@@ -37,14 +57,65 @@ impl SchedulerService {
             ca,
             k8s,
             config,
+            challenges: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Shared by `Register` and `Recover`: both provision a
-    /// fresh StatefulSet/Service/Secret seeded with a `hsm_secret`
-    /// derived from a mnemonic — the only difference is where the
-    /// mnemonic came from (freshly generated vs. client-supplied).
-    async fn provision_node(&self, user_id: &str, mnemonic: &Mnemonic) -> Result<String, Status> {
+    fn remember_challenge(&self, node_id: Vec<u8>, challenge: Vec<u8>) {
+        let mut pending = self.challenges.lock().unwrap();
+        pending.retain(|_, p| p.issued_at.elapsed() < CHALLENGE_TTL);
+        pending.insert(
+            node_id,
+            PendingChallenge {
+                challenge,
+                issued_at: Instant::now(),
+            },
+        );
+    }
+
+    /// Looks up (and consumes) the challenge issued for `node_id`, checks it
+    /// matches what the caller is presenting back, then verifies `signature`
+    /// over it. This is ember's entire proof that a `Register`/`Recover`
+    /// caller controls the auth key it claims as `node_id` — see
+    /// `domain::auth::verify_challenge_signature`.
+    fn verify_and_consume_challenge(
+        &self,
+        node_id: &[u8],
+        challenge: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Status> {
+        let expected = {
+            let mut pending = self.challenges.lock().unwrap();
+            pending.retain(|_, p| p.issued_at.elapsed() < CHALLENGE_TTL);
+            pending.remove(node_id).map(|p| p.challenge)
+        }
+        .ok_or_else(|| {
+            Status::invalid_argument(
+                "no pending challenge for this node_id (expired, or GetChallenge was never called)",
+            )
+        })?;
+
+        if expected != challenge {
+            return Err(Status::invalid_argument(
+                "challenge does not match the one issued for this node_id",
+            ));
+        }
+
+        domain::auth::verify_challenge_signature(node_id, challenge, signature)
+            .map_err(|e| Status::permission_denied(e.to_string()))
+    }
+
+    /// Shared by `Register` and a never-before-seen `Recover`: provisions a
+    /// fresh StatefulSet/Service/Secret seeded with an `hsm_secret` derived
+    /// from a mnemonic, recording `auth_pubkey` so a later `Recover` can
+    /// find this exact node again instead of provisioning a disjoint new
+    /// one (see `recover` below).
+    async fn provision_node(
+        &self,
+        network: &str,
+        mnemonic: &Mnemonic,
+        auth_pubkey: &[u8],
+    ) -> Result<Uuid, Status> {
         let node_id = Uuid::new_v4();
         let node_id_str = node_id.to_string();
 
@@ -53,11 +124,17 @@ impl SchedulerService {
             .issue_server_cert(&node_id_str, &self.config.namespace)
             .map_err(internal)?;
 
+        let network = if network.is_empty() {
+            self.config.network.clone()
+        } else {
+            network.to_string()
+        };
+
         let spec = NodeDeploymentSpec {
             node_id: node_id_str.clone(),
             namespace: self.config.namespace.clone(),
             image: self.config.cln_image.clone(),
-            network: self.config.network.clone(),
+            network,
             storage_size: self.config.storage_size.clone(),
             storage_class: self.config.storage_class.clone(),
             bitcoind_secret_name: self.config.bitcoind_secret_name.clone(),
@@ -82,16 +159,35 @@ impl SchedulerService {
         self.registry
             .insert(NewNode {
                 id: node_id,
-                user_id,
+                user_id: &hex::encode(auth_pubkey),
                 namespace: &self.config.namespace,
                 phase: db_phase(NodePhase::Provisioning),
                 grpc_addr: &grpc_addr,
                 cert_secret_ref: &scheduler::secret_name(&node_id_str),
+                auth_pubkey,
             })
             .await
             .map_err(internal)?;
 
-        Ok(node_id_str)
+        Ok(node_id)
+    }
+
+    /// Counter-signs a device CSR into a cert for `node_id`, with the
+    /// client-auth EKU every post-registration call authenticates with.
+    fn issue_device_cert(
+        &self,
+        csr: &[u8],
+        node_id: Uuid,
+    ) -> Result<domain::ca::IssuedCert, Status> {
+        let csr_pem = std::str::from_utf8(csr)
+            .map_err(|_| Status::invalid_argument("csr must be a UTF-8 PEM string"))?;
+        self.ca
+            .sign_csr(
+                csr_pem,
+                &auth::device_cn(node_id),
+                &[ExtendedKeyUsagePurpose::ClientAuth],
+            )
+            .map_err(internal)
     }
 }
 
@@ -99,27 +195,40 @@ impl SchedulerService {
 impl Scheduler for SchedulerService {
     async fn get_challenge(
         &self,
-        _request: Request<ChallengeRequest>,
+        request: Request<ChallengeRequest>,
     ) -> Result<Response<ChallengeResponse>, Status> {
-        Ok(Response::new(ChallengeResponse {
-            challenge: domain::challenge::generate(),
-        }))
+        let node_id = request.into_inner().node_id;
+        if node_id.len() != 33 {
+            return Err(Status::invalid_argument(
+                "node_id must be a 33-byte compressed secp256k1 pubkey",
+            ));
+        }
+
+        let challenge = domain::challenge::generate();
+        self.remember_challenge(node_id, challenge.clone());
+        Ok(Response::new(ChallengeResponse { challenge }))
     }
 
     async fn register(
         &self,
         request: Request<RegistrationRequest>,
     ) -> Result<Response<RegistrationResponse>, Status> {
-        let user_id = auth::user_id(&request)?;
-        let mnemonic = domain::mnemonic::generate_mnemonic();
+        let req = request.into_inner();
+        self.verify_and_consume_challenge(&req.node_id, &req.challenge, &req.signature)?;
 
-        let node_id = self.provision_node(&user_id, &mnemonic).await?;
+        let mnemonic = domain::mnemonic::parse_mnemonic(&req.mnemonic)
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
+
+        let node_id = self
+            .provision_node(&req.network, &mnemonic, &req.node_id)
+            .await?;
+        let issued = self.issue_device_cert(&req.csr, node_id)?;
 
         Ok(Response::new(RegistrationResponse {
-            node_id,
-            mnemonic: mnemonic.to_string(),
-            device_cert: String::new(),
-            device_key: String::new(),
+            node_id: node_id.to_string(),
+            mnemonic: req.mnemonic,
+            device_cert: issued.cert_pem,
+            device_key: issued.key_pem,
             rune: String::new(),
             creds: Vec::new(),
         }))
@@ -129,16 +238,30 @@ impl Scheduler for SchedulerService {
         &self,
         request: Request<RecoveryRequest>,
     ) -> Result<Response<RecoveryResponse>, Status> {
-        let user_id = auth::user_id(&request)?;
-        let mnemonic = domain::mnemonic::parse_mnemonic(&request.into_inner().mnemonic)
+        let req = request.into_inner();
+        self.verify_and_consume_challenge(&req.node_id, &req.challenge, &req.signature)?;
+        // Validated for a fast, clear error on garbage input; its content
+        // plays no further role here — recovery reattaches to the
+        // existing node found by `auth_pubkey` below, it never
+        // re-provisions from this mnemonic (see the doc comment on
+        // `provision_node`, and the plan note on the orphaning bug this
+        // replaces).
+        domain::mnemonic::parse_mnemonic(&req.mnemonic)
             .map_err(|e| Status::invalid_argument(e.to_string()))?;
 
-        let node_id = self.provision_node(&user_id, &mnemonic).await?;
+        let record = self
+            .registry
+            .get_by_auth_pubkey(&req.node_id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Status::not_found("no node registered for this node_id"))?;
+
+        let issued = self.issue_device_cert(&req.csr, record.id)?;
 
         Ok(Response::new(RecoveryResponse {
-            node_id,
-            device_cert: String::new(),
-            device_key: String::new(),
+            node_id: record.id.to_string(),
+            device_cert: issued.cert_pem,
+            device_key: issued.key_pem,
             rune: String::new(),
             creds: Vec::new(),
         }))
@@ -148,7 +271,11 @@ impl Scheduler for SchedulerService {
         &self,
         request: Request<NodeInfoRequest>,
     ) -> Result<Response<NodeInfoResponse>, Status> {
-        let id = parse_node_id(&request.into_inner().node_id)?;
+        // The request's own `node_id` field is accepted on the wire for
+        // backward compatibility but ignored: every caller can only ever
+        // see its own node now, identified by its device certificate (see
+        // `auth::device_node_id`), not an arbitrary id it happens to pass.
+        let id = auth::device_node_id(&request)?;
         let record = self
             .registry
             .get(id)
@@ -183,21 +310,15 @@ impl Scheduler for SchedulerService {
         &self,
         request: Request<ListNodesRequest>,
     ) -> Result<Response<ListNodesResponse>, Status> {
-        let user_id = auth::user_id(&request)?;
-        let records = self
-            .registry
-            .list_by_user(&user_id)
-            .await
-            .map_err(internal)?;
-
-        let nodes = records
-            .into_iter()
-            .map(|record| NodeSummary {
+        let id = auth::device_node_id(&request)?;
+        let nodes = match self.registry.get(id).await.map_err(internal)? {
+            Some(record) => vec![NodeSummary {
                 node_id: record.id.to_string(),
                 phase: db_phase_to_proto(&record.phase) as i32,
                 created_at: format_rfc3339(record.created_at),
-            })
-            .collect();
+            }],
+            None => Vec::new(),
+        };
 
         Ok(Response::new(ListNodesResponse { nodes }))
     }
@@ -206,7 +327,7 @@ impl Scheduler for SchedulerService {
         &self,
         request: Request<DeleteNodeRequest>,
     ) -> Result<Response<DeleteNodeResponse>, Status> {
-        let id = parse_node_id(&request.into_inner().node_id)?;
+        let id = auth::device_node_id(&request)?;
         let record = self
             .registry
             .get(id)
@@ -222,10 +343,6 @@ impl Scheduler for SchedulerService {
 
         Ok(Response::new(DeleteNodeResponse {}))
     }
-}
-
-fn parse_node_id(raw: &str) -> Result<Uuid, Status> {
-    Uuid::parse_str(raw).map_err(|_| Status::invalid_argument("invalid node_id"))
 }
 
 fn internal(err: impl std::fmt::Display) -> Status {

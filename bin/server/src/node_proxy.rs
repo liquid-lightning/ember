@@ -25,18 +25,16 @@ impl NodeProxy {
         Self { registry, channels }
     }
 
-    /// Resolves the caller's single active node (see the plan's open item
-    /// on one-node-per-user) and returns a client connected to it.
+    /// Resolves the node the caller's own device certificate identifies
+    /// (see `auth::device_node_id`) and returns a client connected to it.
     async fn client_for<T>(&self, request: &Request<T>) -> Result<NodeClient<Channel>, Status> {
-        let user_id = auth::user_id(request)?;
+        let id = auth::device_node_id(request)?;
         let node = self
             .registry
-            .list_by_user(&user_id)
+            .get(id)
             .await
             .map_err(|e| Status::internal(e.to_string()))?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Status::not_found("no node registered for this user"))?;
+            .ok_or_else(|| Status::not_found("no node registered for this device"))?;
 
         let channel = self.channels.get_or_connect(&node.grpc_addr).await?;
         Ok(NodeClient::new(channel))

@@ -28,6 +28,10 @@ pub struct Config {
     pub storage_class: Option<String>,
     pub listen_addr: String,
     pub metrics_addr: String,
+    /// Hostnames the public listener's own TLS certificate covers (see
+    /// `main.rs`'s `ServerTlsConfig`) — whatever DNS name mobile clients
+    /// and `ember-client` actually dial.
+    pub listener_sans: Vec<String>,
 }
 
 impl Config {
@@ -52,6 +56,11 @@ impl Config {
             storage_class: std::env::var("NODE_STORAGE_CLASS").ok(),
             listen_addr: or_default("LISTEN_ADDR", "0.0.0.0:50051"),
             metrics_addr: or_default("METRICS_ADDR", "0.0.0.0:9090"),
+            listener_sans: or_default("LISTENER_SANS", "localhost")
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
         })
     }
 }
