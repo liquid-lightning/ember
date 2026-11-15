@@ -50,6 +50,21 @@ pub enum Command {
     },
     /// CLN ListPeers, proxied to the caller's node
     ClnListPeers,
+    /// Mint the static "app" identity cert ember-client bakes into its own
+    /// binary for pre-auth calls (see `domain::ca::CertificateAuthority::
+    /// issue_app_cert`). Talks to the database directly, not to
+    /// ember-server's gRPC endpoint — run it once per ember deployment,
+    /// not per app install.
+    GenAppCert {
+        /// Postgres connection string ember-server itself uses
+        /// (`DATABASE_URL`)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long, default_value = "app-cert.pem")]
+        out_cert: std::path::PathBuf,
+        #[arg(long, default_value = "app-key.pem")]
+        out_key: std::path::PathBuf,
+    },
 }
 
 impl Command {

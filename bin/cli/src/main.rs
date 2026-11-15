@@ -18,6 +18,16 @@ async fn main() {
 }
 
 async fn run(cli: Cli) -> Result<(), CliError> {
+    // Doesn't talk to ember-server at all - handle it before connecting.
+    if let Command::GenAppCert {
+        database_url,
+        out_cert,
+        out_key,
+    } = &cli.command
+    {
+        return scheduler::gen_app_cert(database_url, out_cert, out_key).await;
+    }
+
     if cli.command.requires_user_id() && cli.user_id.is_none() {
         return Err("this command requires --user-id (or EMBER_CLI_USER_ID)".into());
     }
@@ -34,5 +44,6 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::ClnGetinfo => cln::getinfo(channel, &cli.user_id).await,
         Command::ClnListFunds { spent } => cln::list_funds(channel, &cli.user_id, spent).await,
         Command::ClnListPeers => cln::list_peers(channel, &cli.user_id).await,
+        Command::GenAppCert { .. } => unreachable!("handled before connecting"),
     }
 }

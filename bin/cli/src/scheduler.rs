@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use proto::ember::scheduler::v1::scheduler_client::SchedulerClient;
 use proto::ember::scheduler::v1::{
     ChallengeRequest, DeleteNodeRequest, ListNodesRequest, NodeInfoRequest, RecoveryRequest,
@@ -7,6 +9,26 @@ use tonic::transport::Channel;
 use tonic::Request;
 
 use crate::client::{authed, CliError};
+
+pub async fn gen_app_cert(
+    database_url: &str,
+    out_cert: &Path,
+    out_key: &Path,
+) -> Result<(), CliError> {
+    let registry = domain::registry::Registry::connect(database_url).await?;
+    registry.migrate().await?;
+    let ca = registry.load_or_create_ca().await?;
+    let app_cert = ca.issue_app_cert()?;
+
+    std::fs::write(out_cert, &app_cert.cert_pem)?;
+    std::fs::write(out_key, &app_cert.key_pem)?;
+    println!("wrote {} and {}", out_cert.display(), out_key.display());
+    println!(
+        "copy both into ember-client/.resources/tls/ (see VENDORED.md there) \
+         and ember/ember-client's CA pem (ca.cert_pem()) for pinning"
+    );
+    Ok(())
+}
 
 pub async fn get_challenge(channel: Channel) -> Result<(), CliError> {
     let mut client = SchedulerClient::new(channel);

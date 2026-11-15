@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 proto = { path = "../../crates/proto" }
+domain = { path = "../../crates/domain" }
 tonic = { workspace = true }
 tokio = { workspace = true }
 clap = { version = "4.5.51", features = ["derive", "env"] }
