@@ -25,6 +25,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(out_dir.join("app-cert.pem"), &app_cert.cert_pem)?;
     std::fs::write(out_dir.join("app-key.pem"), &app_cert.key_pem)?;
 
-    println!("wrote ca.pem, app-cert.pem, app-key.pem to {}", out_dir.display());
+    println!(
+        "wrote ca.pem, app-cert.pem, app-key.pem to {}",
+        out_dir.display()
+    );
     Ok(())
 }

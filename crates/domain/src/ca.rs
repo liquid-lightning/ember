@@ -262,7 +262,11 @@ mod tests {
         csr_params
             .distinguished_name
             .push(DnType::CommonName, "someone-elses-node");
-        let csr_pem = csr_params.serialize_request(&device_key).unwrap().pem().unwrap();
+        let csr_pem = csr_params
+            .serialize_request(&device_key)
+            .unwrap()
+            .pem()
+            .unwrap();
 
         let issued = ca
             .sign_csr(
@@ -283,10 +287,7 @@ mod tests {
         device_cert
             .verify_signature(Some(ca_cert.public_key()))
             .expect("device cert must be signed by the CA");
-        assert_eq!(
-            device_cert.subject().to_string(),
-            "CN=/nodes/abc123/device"
-        );
+        assert_eq!(device_cert.subject().to_string(), "CN=/nodes/abc123/device");
     }
 
     #[test]
