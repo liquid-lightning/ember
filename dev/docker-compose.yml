@@ -1,7 +1,9 @@
-# Local dev stack: Postgres, elementsd (Liquid), and a standalone CLN node
-# (built from infra/images/cln - "standalone" meaning not wired into
-# ember-server's own registry/orchestration, which only manages nodes it
-# creates itself via RegisterNode against a real Kubernetes cluster).
+# Local dev stack: Postgres, elementsd (Liquid), a standalone CLN node
+# (built from infra/images/cln), and a standalone swap-service CLN node
+# (built from infra/k8s/cln-swap, see that directory's own README note on
+# what it's for) - "standalone" meaning neither is wired into ember-server's
+# own registry/orchestration, which only manages nodes it creates itself via
+# RegisterNode against a real Kubernetes cluster.
 #
 # Deliberately does NOT run ember-server itself - it needs a Kubernetes
 # cluster reachable from wherever it runs, which a container can't assume
@@ -69,6 +71,24 @@ services:
     volumes:
       - cln-data:/root/.lightning
 
+  cln-swap:
+    build:
+      context: ../infra/k8s/cln-swap
+    depends_on:
+      - elementsd
+    environment:
+      LIGHTNINGD_NETWORK: liquid-regtest
+      BITCOIN_RPCCONNECT: elementsd
+      BITCOIN_RPCPORT: "7041"
+      BITCOIN_RPCUSER: ember
+      BITCOIN_RPCPASSWORD: embertest
+    ports:
+      - "29735:9735"
+      - "29736:9736"
+    volumes:
+      - cln-swap-data:/root/.lightning
+
 volumes:
   postgres-data:
   cln-data:
+  cln-swap-data:

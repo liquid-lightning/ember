@@ -19,15 +19,28 @@ sets the same env vars directly on the container (see `infra/k8s/ember/deploymen
 docker compose -f dev/docker-compose.yml up -d
 ```
 
-Brings up Postgres, elementsd (Liquid), and a standalone CLN node, building the
-latter from `infra/images/`. The Compose project is explicitly named `dev-ember`
-(see the file's top comment) so it can't collide with some other, unrelated repo's
-compose file that also happens to live in a `dev/` directory - Compose defaults the
+Brings up Postgres, elementsd (Liquid), a standalone CLN node (built from
+`infra/images/cln`), and a standalone swap-service CLN node (built from
+`infra/k8s/cln-swap` - the one running the assetswap/pricetiers plugins; see
+that directory's `deployment.yaml` comment for what it's for and how to drive
+it). The Compose project is explicitly named `dev-ember` (see the file's top
+comment) so it can't collide with some other, unrelated repo's compose file
+that also happens to live in a `dev/` directory - Compose defaults the
 project name to the directory's basename otherwise, and that collision will
 silently recreate someone else's containers. For the same reason, ports are
 deliberately off the common defaults (`5533` for Postgres, `27040`/`27041` for
-elementsd) - but no port choice is collision-proof, so check `docker ps` before
-assuming these are free.
+elementsd, `19735`/`19736` for the plain CLN node, `29735`/`29736` for the
+swap-service one) - but no port choice is collision-proof, so check `docker
+ps` before assuming these are free.
+
+The swap-service container self-generates its own `hsm_secret` into its
+volume on first boot (no pre-provisioned identity, unlike per-user nodes) -
+drive it the same way you would in a real cluster, just against this
+container instead of a pod:
+
+```bash
+docker compose -f dev/docker-compose.yml exec cln-swap lightning-cli getinfo
+```
 
 `ember-server` itself is **not** in this file - run it on the host instead:
 
