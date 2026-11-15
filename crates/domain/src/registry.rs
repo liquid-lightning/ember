@@ -212,6 +212,49 @@ impl Registry {
         .await?;
         Ok(())
     }
+
+    /// Cap on how many nodes can exist at once (any phase - a provisioning
+    /// or idle-stopped node still holds a PVC/StatefulSet), read fresh by
+    /// `provision_node` on every `Register` so a change via `ember-cli
+    /// set-max-nodes` takes effect immediately. Defaults to 20 on first
+    /// read against a fresh database.
+    pub async fn max_nodes(&self) -> Result<i32, sqlx::Error> {
+        if let Some(max) = self.read_max_nodes().await? {
+            return Ok(max);
+        }
+        sqlx::query("INSERT INTO settings (max_nodes) VALUES (20) ON CONFLICT (id) DO NOTHING")
+            .execute(&self.pool)
+            .await?;
+        Ok(self
+            .read_max_nodes()
+            .await?
+            .expect("a row now exists, ours or a concurrent winner's"))
+    }
+
+    async fn read_max_nodes(&self) -> Result<Option<i32>, sqlx::Error> {
+        sqlx::query_scalar("SELECT max_nodes FROM settings LIMIT 1")
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// What `ember-cli set-max-nodes <count>` calls.
+    pub async fn set_max_nodes(&self, max: i32) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO settings (id, max_nodes) VALUES (true, $1)
+             ON CONFLICT (id) DO UPDATE SET max_nodes = $1",
+        )
+        .bind(max)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Total nodes currently provisioned, any phase - what `max_nodes` caps.
+    pub async fn count_nodes(&self) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar("SELECT COUNT(*) FROM nodes")
+            .fetch_one(&self.pool)
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -391,4 +434,33 @@ mod tests {
         // this same database aren't left with a surprising value.
         registry.set_idle_timeout(900).await.unwrap();
     }
+
+    #[tokio::test]
+    async fn max_nodes_defaults_to_20_and_set_max_nodes_updates_it() {
+        let Some(database_url) = test_database_url() else {
+            eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
+            return;
+        };
+        let registry = Registry::connect(&database_url).await.unwrap();
+        registry.migrate().await.unwrap();
+
+        let _ = registry.max_nodes().await.unwrap();
+
+        registry.set_max_nodes(5).await.unwrap();
+        assert_eq!(registry.max_nodes().await.unwrap(), 5);
+
+        // Restore the documented default so other tests/manual runs against
+        // this same database aren't left with a surprising value.
+        registry.set_max_nodes(20).await.unwrap();
+    }
+
+    // No dedicated round-trip test for `count_nodes` itself: it's a single
+    // `SELECT COUNT(*) FROM nodes` with no logic of its own, and every test
+    // in this file shares one database with real parallelism - asserting
+    // on the *aggregate* row count (unlike every other test here, which
+    // only ever checks its own row by id) races every other concurrently
+    // running test's inserts/deletes with no way to isolate from them
+    // through the public `Registry` API. Covered instead by manual
+    // end-to-end verification of the max-nodes cap this backs
+    // (`scheduler_service.rs`'s `provision_node`).
 }

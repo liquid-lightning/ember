@@ -78,6 +78,20 @@ pub enum Command {
         /// New idle timeout, in seconds.
         seconds: i32,
     },
+    /// Changes the maximum number of nodes that can exist at once (default
+    /// 20) - `Register` refuses once the cap is reached. Counts every node
+    /// regardless of phase, since a provisioning or idle-stopped node still
+    /// holds a PVC/StatefulSet. Read live by `Register` on every call - no
+    /// server restart needed. Talks to the database directly, not to
+    /// ember-server's gRPC endpoint.
+    SetMaxNodes {
+        /// Postgres connection string ember-server itself uses
+        /// (`DATABASE_URL`)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// New maximum node count.
+        count: i32,
+    },
 }
 
 impl Command {

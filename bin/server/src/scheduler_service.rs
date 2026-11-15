@@ -116,6 +116,20 @@ impl SchedulerService {
         mnemonic: &Mnemonic,
         auth_pubkey: &[u8],
     ) -> Result<Uuid, Status> {
+        // A provisioning or idle-stopped node still holds a PVC/StatefulSet,
+        // so the cap counts every row regardless of phase. Check-then-insert,
+        // not atomic under concurrent Registers racing this exact boundary -
+        // same accepted-race tradeoff as the idle reaper's own queries, fine
+        // for a soft cap whose default (20) is nowhere near register() call
+        // volume.
+        let max_nodes = self.registry.max_nodes().await.map_err(internal)?;
+        let current_nodes = self.registry.count_nodes().await.map_err(internal)?;
+        if current_nodes >= i64::from(max_nodes) {
+            return Err(Status::resource_exhausted(format!(
+                "maximum number of nodes ({max_nodes}) reached"
+            )));
+        }
+
         let node_id = Uuid::new_v4();
         let node_id_str = node_id.to_string();
 
