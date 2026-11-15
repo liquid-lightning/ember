@@ -141,12 +141,38 @@ Postgres, builds and pushes the CLN image, and drives `RegisterNode` → wait fo
 whatever cluster your current `kubectl` context points at. Point it at a throwaway
 cluster, not a shared one.
 
+## Auth
+
+The public listener (`bin/server/src/main.rs`) requires mTLS: every caller presents
+a certificate chaining to ember's own CA (`domain::ca::CertificateAuthority`,
+generated once and stored in the `ca` table). There's no bearer token or metadata
+header any more:
+
+- `GetChallenge`/`Register`/`Recover` need *some* valid cert — `ember-client` ships
+  a baked-in pre-auth "app" identity for exactly this (see
+  `ember-client/.resources/tls/VENDORED.md`) — but don't check *which* one.
+  `Register`/`Recover` instead verify a challenge signed by a secp256k1 key the
+  caller derives from its BIP39 seed (`domain::auth::verify_challenge_signature`),
+  which is ember's only proof of seed ownership.
+- Every other call (node lifecycle here, and the `cln.Node` proxy) resolves the
+  caller's own node straight from its device certificate's CN
+  (`auth::device_node_id`) — a cert `Register`/`Recover` requested via CSR and this
+  CA counter-signed. One device certificate, one node; there's no way to name a
+  different node's id and have it do anything.
+
 ## Open items
 
-- Caller identity is currently a trust-me `x-user-id` gRPC metadata header with no
-  token validation (`bin/server/src/auth.rs`). Replace with real auth before this
-  is reachable from outside a trusted network.
-- One active node per user is assumed by the proxy (`NodeProxy::client_for`); `ListNodes`
-  already supports multiple, so this is a proxy-layer simplification, not a registry one.
+- `Recover` finds the existing node via `auth_pubkey` and re-issues a device cert for
+  it, rather than re-provisioning — but only for nodes registered after this lookup
+  existed. There's still no way to re-provision a node whose pod/PVC was lost outright
+  (phase `Failed`) short of a fresh `Register`.
+- `bin/cli` doesn't yet carry the client-cert / challenge-signing material
+  `ember-client` has (see its `auth` module) — `register`/`recover`/`list-nodes`/
+  `node-info`/`delete-node`/the `cln-*` commands will be rejected by the mTLS
+  listener until it's given an identity the same way `ember-client` is. `gen-app-cert`
+  works today (it talks to the database directly, not the gRPC endpoint).
+- No rune-equivalent scoping: Greenlight lets one seed mint narrowly-scoped
+  sub-credentials; ember's device certificate is an all-or-nothing credential for
+  its one node. Not needed until there's more than one permission level to scope.
 - CLN's channel state itself isn't recoverable from a mnemonic alone — only on-chain
   funds are. `RecoverNode` restores wallet key material, not channels.

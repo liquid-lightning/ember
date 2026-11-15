@@ -146,36 +146,25 @@ into the PVC before `lightningd` starts (`crates/scheduler/src/manifests.rs`).
 Nothing to generate by hand; this happens every time you call `Register` or
 `Recover`, which `ember-cli register`/`ember-cli recover <mnemonic>` do for you.
 
-### ember-server's own public listener - *not* automatic, not provided here
+### ember-server's own public listener
 
-`bin/server/src/main.rs` builds its `tonic::transport::Server` with no TLS
-configuration at all: the `Scheduler` and `Node` gRPC services are served
-as plaintext on `:50051`, and caller identity is a trust-me `x-user-id`
-metadata header with no signature or token check (`bin/server/src/auth.rs` -
-also called out in the root README's "Open items"). That's fine inside a
-cluster network you already trust end to end. If you're exposing this beyond
-that, you need to put TLS (and ideally real auth) in front of it yourself -
-nothing in this repo does it for you yet. Two reasonable options:
+`bin/server/src/main.rs` now terminates mTLS itself: every caller must
+present a certificate chaining to ember's own CA (the same
+`domain::ca::CertificateAuthority` that signs node pods' certs, loaded via
+`Registry::load_or_create_ca` - nothing extra to provision). There's no
+bearer token or metadata header any more - see the root README's "Auth"
+section for how `GetChallenge`/`Register`/`Recover`/everything-after
+actually authenticate. `LISTENER_SANS` (comma-separated, default
+`localhost`) controls which hostnames the listener's own certificate
+covers - set it to whatever DNS name callers actually dial.
 
-- Terminate TLS at a cluster `Ingress`/Gateway in front of the `ember-server`
-  `Service`, with `cert-manager` provisioning the cert (from Let's Encrypt or
-  an internal CA), and let it proxy to the Service in cleartext inside the
-  cluster.
-- Generate your own cert pair and terminate TLS at a gRPC-aware proxy/sidecar
-  (e.g. Envoy) in front of `ember-server`. A self-signed pair to start with:
-
-  ```bash
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-    -keyout ember-server.key -out ember-server.crt -days 825 \
-    -subj "/CN=ember-server.example.internal" \
-    -addext "subjectAltName=DNS:ember-server.example.internal"
-
-  kubectl create secret tls ember-server-tls -n ember-nodes \
-    --cert=ember-server.crt --key=ember-server.key
-  ```
-
-  This `Secret` isn't referenced by anything in `infra/k8s/` yet - wire it
-  into whichever Ingress/proxy you put in front.
+This means you can expose `ember-server`'s `Service` directly without a
+TLS-terminating Ingress/proxy in front of it for auth's sake - mTLS is
+already end to end. An Ingress/Gateway in front is still reasonable for
+other reasons (rate limiting, DDoS protection, a stable public IP), just
+make sure it passes TLS through rather than terminating and
+re-originating it in plaintext, or `ember-server`'s own client-cert check
+never sees the caller's certificate.
 
 ## 5. Deploy ember-server
 

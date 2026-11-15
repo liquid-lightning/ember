@@ -32,6 +32,11 @@ spec:
               value: regtest
             - name: RUST_LOG
               value: info
+            # Hostnames the public listener's own mTLS certificate covers -
+            # see the root README's "Auth" section. Edit to whatever DNS
+            # name callers actually dial before deploying for real.
+            - name: LISTENER_SANS
+              value: localhost
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
