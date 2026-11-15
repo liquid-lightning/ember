@@ -1,0 +1,121 @@
+# The one shared Liquid node every CLN pod ember-server creates talks to over
+# RPC (infra/README.md's "bitcoind-credentials" secret, dev/README.md's
+# BITCOIND_SECRET_NAME). A StatefulSet, not a Deployment: elementsd needs
+# stable storage for chainstate/blocks across restarts, and there's exactly
+# one of it.
+#
+#   kubectl apply -f infra/k8s/elementsd/
+#
+# Then point the cluster's bitcoind-credentials secret at it:
+#
+#   kubectl create secret generic bitcoind-credentials -n ember-nodes \
+#     --from-literal=rpcconnect=elementsd.ember-nodes.svc.cluster.local \
+#     --from-literal=rpcport=7041 \
+#     --from-literal=rpcuser=<same rpcuser as elementsd-credentials below> \
+#     --from-literal=rpcpassword=<same rpcpassword as elementsd-credentials below>
+#
+# and set LIGHTNING_NETWORK on ember-server's own deployment.yaml to whatever
+# CLN --network value corresponds to the -chain this StatefulSet runs
+# (liquidtestnet below -> liquid-testnet; switch both together).
+
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: elementsd
+  namespace: ember-nodes
+spec:
+  serviceName: elementsd
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: elementsd
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: elementsd
+    spec:
+      containers:
+        - name: elementsd
+          image: ember/elementsd:latest
+          command:
+            - elementsd
+            - -chain=liquidtestnet
+            - -datadir=/data
+            - -printtoconsole
+            - -server=1
+            - -txindex=1
+            - -validatepegin=0
+            - -fallbackfee=0.00001
+            - -dbcache=1024
+            - -port=7040
+            - -rpcport=7041
+            - -rpcbind=0.0.0.0
+            - -rpcallowip=0.0.0.0/0
+            # $(VAR) here is Kubernetes' own command/args substitution from
+            # this container's env below, not a shell expansion -- there's
+            # no shell in this command form.
+            - -rpcuser=$(ELEMENTS_RPCUSER)
+            - -rpcpassword=$(ELEMENTS_RPCPASSWORD)
+          env:
+            - name: ELEMENTS_RPCUSER
+              valueFrom:
+                secretKeyRef:
+                  name: elementsd-credentials
+                  key: rpcuser
+            - name: ELEMENTS_RPCPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: elementsd-credentials
+                  key: rpcpassword
+          ports:
+            - name: p2p
+              containerPort: 7040
+            - name: rpc
+              containerPort: 7041
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1536Mi
+            limits:
+              cpu: "2"
+              memory: 2560Mi
+          readinessProbe:
+            # A plain TCP check, not an authenticated RPC call: probe exec
+            # commands don't get the same $(VAR) env substitution as
+            # command/args above, and -rpcbind above means the port only
+            # accepts connections once elementsd's RPC server is actually up.
+            tcpSocket:
+              port: rpc
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            # Liquid testnet's chain is small today, but -txindex=1 and time
+            # both grow it. Starting point only -- resize the PVC (or its
+            # StorageClass, if it supports expansion) once it's syncing.
+            storage: 20Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: elementsd
+  namespace: ember-nodes
+spec:
+  selector:
+    app.kubernetes.io/name: elementsd
+  ports:
+    - name: p2p
+      port: 7040
+      targetPort: 7040
+    - name: rpc
+      port: 7041
+      targetPort: 7041
