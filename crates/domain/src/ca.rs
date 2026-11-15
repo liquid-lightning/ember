@@ -1,6 +1,6 @@
 use rcgen::{
-    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
-    KeyUsagePurpose,
+    BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType,
+    ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose,
 };
 use time::{Duration, OffsetDateTime};
 
@@ -96,6 +96,74 @@ impl CertificateAuthority {
         )
     }
 
+    /// Issues the server certificate `ember-server`'s own public gRPC
+    /// listener presents to callers (mobile clients, `ember-client`), valid
+    /// for whatever hostnames it's reachable at. Distinct from
+    /// [`Self::issue_server_cert`], which is for node pods.
+    pub fn issue_listener_cert(&self, sans: Vec<String>) -> Result<IssuedCert, CertError> {
+        self.issue_leaf_cert(sans, "ember-server", &[ExtendedKeyUsagePurpose::ServerAuth])
+    }
+
+    /// Counter-signs a caller-submitted CSR into a client certificate used
+    /// for mTLS authentication against the public listener, **ignoring**
+    /// whatever subject/extensions the CSR itself requested — only the
+    /// public key it carries is trusted; `common_name` and
+    /// `extended_key_usages` are set by the caller of this method (ember's
+    /// own server code), never by the CSR, so identity (which node a device
+    /// cert's CN claims to be) is always server-assigned. The private key
+    /// never leaves the submitter, so the returned [`IssuedCert::key_pem`]
+    /// is always empty.
+    pub fn sign_csr(
+        &self,
+        csr_pem: &str,
+        common_name: &str,
+        extended_key_usages: &[ExtendedKeyUsagePurpose],
+    ) -> Result<IssuedCert, CertError> {
+        let requested = CertificateSigningRequestParams::from_pem(csr_pem)?;
+
+        let mut params = CertificateParams::new(Vec::<String>::new())?;
+        params
+            .distinguished_name
+            .push(DnType::CommonName, common_name);
+        params.use_authority_key_identifier_extension = true;
+        params.key_usages.push(KeyUsagePurpose::DigitalSignature);
+        params
+            .extended_key_usages
+            .extend_from_slice(extended_key_usages);
+        (params.not_before, params.not_after) = validity_period(825);
+
+        let signed = CertificateSigningRequestParams {
+            params,
+            public_key: requested.public_key,
+        };
+
+        let ca_key_pair = KeyPair::from_pem(&self.ca_key_pem)?;
+        let issuer = Issuer::from_ca_cert_pem(&self.ca_cert_pem, ca_key_pair)?;
+        let cert = signed.signed_by(&issuer)?;
+
+        Ok(IssuedCert {
+            cert_pem: cert.pem(),
+            key_pem: String::new(),
+        })
+    }
+
+    /// Issues the one static "app" identity `ember-client` bakes into its
+    /// own binary (see `ember-client/.resources/tls/VENDORED.md`) and
+    /// presents for the pre-auth mTLS connection `GetChallenge`/`Register`/
+    /// `Recover` run over, before any per-node device cert exists —
+    /// Greenlight's `Nobody` identity, for the same reason: the public
+    /// listener requires *some* valid client cert to open a connection at
+    /// all, even for calls that don't need to prove anything beyond "a
+    /// legitimate app build is asking". Generated once (see `ember-cli
+    /// gen-app-cert`), not minted per install.
+    pub fn issue_app_cert(&self) -> Result<IssuedCert, CertError> {
+        self.issue_leaf_cert(
+            Vec::default(),
+            "ember-app",
+            &[ExtendedKeyUsagePurpose::ClientAuth],
+        )
+    }
+
     fn issue_leaf_cert(
         &self,
         sans: Vec<String>,
@@ -181,6 +249,44 @@ mod tests {
         client_cert
             .verify_signature(Some(ca_cert.public_key()))
             .expect("client cert must be signed by the CA");
+    }
+
+    #[test]
+    fn sign_csr_issues_a_cert_with_the_server_chosen_cn_not_the_csrs_own_subject() {
+        let ca = CertificateAuthority::generate().unwrap();
+
+        // Build a CSR the way a device would: its own keypair, and a
+        // subject it has no business choosing ("someone-elses-node").
+        let device_key = KeyPair::generate().unwrap();
+        let mut csr_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        csr_params
+            .distinguished_name
+            .push(DnType::CommonName, "someone-elses-node");
+        let csr_pem = csr_params.serialize_request(&device_key).unwrap().pem().unwrap();
+
+        let issued = ca
+            .sign_csr(
+                &csr_pem,
+                "/nodes/abc123/device",
+                &[ExtendedKeyUsagePurpose::ClientAuth],
+            )
+            .unwrap();
+        // The private key never left the device; ember never saw it.
+        assert!(issued.key_pem.is_empty());
+
+        let (_, device_cert) =
+            x509_parser::pem::parse_x509_pem(issued.cert_pem.as_bytes()).unwrap();
+        let device_cert = device_cert.parse_x509().unwrap();
+        let (_, ca_cert) = x509_parser::pem::parse_x509_pem(ca.ca_cert_pem().as_bytes()).unwrap();
+        let ca_cert = ca_cert.parse_x509().unwrap();
+
+        device_cert
+            .verify_signature(Some(ca_cert.public_key()))
+            .expect("device cert must be signed by the CA");
+        assert_eq!(
+            device_cert.subject().to_string(),
+            "CN=/nodes/abc123/device"
+        );
     }
 
     #[test]
