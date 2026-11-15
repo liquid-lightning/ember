@@ -11,7 +11,7 @@ cp dev/.env.example dev/.env
 On startup, `main.rs` loads `dev/.env` automatically via `dotenvy::from_path`, so you
 no longer need to export these by hand before `cargo run`. The file is a no-op
 anywhere it doesn't exist (CI, the prod image), since it's never shipped there - prod
-sets the same env vars directly on the container (see `infra/k8s/deployment.yaml`).
+sets the same env vars directly on the container (see `infra/k8s/ember/deployment.yaml`).
 
 ## `docker-compose.yml`
 

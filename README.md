@@ -93,7 +93,7 @@ cargo run --package cli --bin ember-cli -- --user-id <id> cln-getinfo
 Every setting is an env var (`bin/server/src/config.rs`). For local dev,
 `ember-server` loads `dev/.env` automatically if present - see `dev/README.md` for
 what each var does and defaults to. In a real cluster they're set directly on the
-container instead (`infra/k8s/deployment.yaml`, `DATABASE_URL` from a k8s Secret).
+container instead (`infra/k8s/ember/deployment.yaml`, `DATABASE_URL` from a k8s Secret).
 
 Build the CLN image before registering any nodes — the StatefulSet references it by tag:
 
@@ -108,12 +108,12 @@ from first.
 ## Deploying to a real cluster
 
 ```bash
-kubectl apply -f infra/k8s/namespace.yaml
-kubectl apply -f infra/k8s/rbac.yaml
-# fill in infra/k8s/secrets.example.yaml with real values, then:
+kubectl apply -f infra/k8s/ember/namespace.yaml
+kubectl apply -f infra/k8s/ember/rbac.yaml
+# fill in infra/k8s/ember/secrets.example.yaml with real values, then:
 kubectl apply -f <your-filled-in-secrets>.yaml
 docker build -t ember/server:latest -f infra/images/server/Dockerfile .
-kubectl apply -f infra/k8s/deployment.yaml
+kubectl apply -f infra/k8s/ember/deployment.yaml
 ```
 
 See `infra/README.md` for the full walkthrough - image push steps, what

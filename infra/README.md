@@ -4,9 +4,11 @@ Everything needed to build and run `ember` outside `cargo run`.
 
 ```
 images/
-  cln/      Dockerfile for the CLN pods (thin wrapper on elementsproject/lightningd)
-  server/   Dockerfile for ember-server itself
-k8s/        namespace, RBAC, Deployment, and secret templates
+  cln/        Dockerfile for the CLN pods (thin wrapper on elementsproject/lightningd)
+  server/     Dockerfile for ember-server itself
+k8s/
+  ember/      namespace, RBAC, Deployment, and secret templates for ember-server
+  elementsd/  Dockerfile, StatefulSet, and secret template for the shared elementsd backend
 ```
 
 See the root `README.md` for architecture and `dev/README.md` for what every
@@ -52,20 +54,20 @@ speaks.
 ## 2. Namespace and RBAC
 
 ```bash
-kubectl apply -f infra/k8s/namespace.yaml
-kubectl apply -f infra/k8s/rbac.yaml
+kubectl apply -f infra/k8s/ember/namespace.yaml
+kubectl apply -f infra/k8s/ember/rbac.yaml
 ```
 
 Creates the `ember-nodes` namespace and a `ServiceAccount`/`Role`/
 `RoleBinding` scoped to it: `get/list/watch/create/patch/delete` on
 `secrets`/`services`/`persistentvolumeclaims`/`statefulsets`, nothing
-cluster-wide (`infra/k8s/rbac.yaml`). This is the only permission
+cluster-wide (`infra/k8s/ember/rbac.yaml`). This is the only permission
 `ember-server` needs - it never touches resources outside this namespace.
 
 ## 3. Secrets
 
 Two plain-credential secrets, not certificates (certificates are step 4).
-Either fill in `infra/k8s/secrets.example.yaml` and `kubectl apply -f` it, or
+Either fill in `infra/k8s/ember/secrets.example.yaml` and `kubectl apply -f` it, or
 create them imperatively so nothing with real credentials ever touches disk:
 
 ```bash
@@ -79,7 +81,7 @@ kubectl create secret generic bitcoind-credentials -n ember-nodes \
   --from-literal=rpcpassword=<bitcoind-rpc-password>
 ```
 
-`ember-database`'s `url` key is what `infra/k8s/deployment.yaml` wires into
+`ember-database`'s `url` key is what `infra/k8s/ember/deployment.yaml` wires into
 `DATABASE_URL`. `bitcoind-credentials` is mounted into *every* node pod
 ember-server creates (`BITCOIND_SECRET_NAME` in `dev/README.md`'s table) -
 one shared `bitcoind` backs every node, per the root README's architecture
@@ -169,11 +171,11 @@ never sees the caller's certificate.
 ## 5. Deploy ember-server
 
 ```bash
-kubectl apply -f infra/k8s/deployment.yaml
+kubectl apply -f infra/k8s/ember/deployment.yaml
 kubectl rollout status deployment/ember-server -n ember-nodes
 ```
 
-`infra/k8s/deployment.yaml` hardcodes `image: ember/server:latest` and a few
+`infra/k8s/ember/deployment.yaml` hardcodes `image: ember/server:latest` and a few
 env vars inline (`ENVIRONMENT`, `K8S_NAMESPACE`, `CLN_IMAGE`,
 `LIGHTNING_NETWORK`, `RUST_LOG`) - before applying, edit `image:` to the tag
 you actually pushed in step 1, and any of these (or add more from
@@ -204,7 +206,7 @@ EMBER_CLI=./target/debug/ember-cli
 
 ## Operational notes
 
-- `infra/k8s/deployment.yaml` runs a single replica. Scaling to more should
+- `infra/k8s/ember/deployment.yaml` runs a single replica. Scaling to more should
   be safe - all persistent state lives in Postgres and the Kubernetes API;
   the only in-process state is `ChannelCache` (`bin/server/src/channel_cache.rs`),
   a per-replica gRPC connection cache with nothing shared across replicas -
@@ -213,6 +215,6 @@ EMBER_CLI=./target/debug/ember-cli
 - Prometheus metrics are served on `:9090` of the same pod
   (`METRICS_ADDR`); nothing in `infra/k8s/` wires up a `ServiceMonitor` or
   scrape config yet.
-- Tearing down: `kubectl delete -f infra/k8s/deployment.yaml -f
-  infra/k8s/rbac.yaml -f infra/k8s/namespace.yaml` - deleting the namespace
+- Tearing down: `kubectl delete -f infra/k8s/ember/deployment.yaml -f
+  infra/k8s/ember/rbac.yaml -f infra/k8s/ember/namespace.yaml` - deleting the namespace
   also deletes every node's StatefulSet/Service/Secret/PVC still in it.
