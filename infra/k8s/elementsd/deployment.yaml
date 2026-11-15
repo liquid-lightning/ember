@@ -37,6 +37,15 @@ spec:
       containers:
         - name: elementsd
           image: ember/elementsd:latest
+          # Kubernetes defaults :latest-tagged images to imagePullPolicy:
+          # Always, which means kubelet tries to contact a registry
+          # regardless of whether this locally-built, never-pushed image is
+          # already present - fails outright on a plain cluster (no special
+          # local-image resolver the way Docker Desktop's does). Pin to
+          # IfNotPresent so an image already imported into the node's
+          # container runtime (`docker save ... | ctr images import -` or
+          # equivalent) is actually used.
+          imagePullPolicy: IfNotPresent
           command:
             - elementsd
             # This cluster is a local/test deployment, not a real Liquid
