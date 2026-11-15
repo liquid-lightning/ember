@@ -42,6 +42,16 @@ container instead of a pod:
 docker compose -f dev/docker-compose.yml exec cln-swap lightning-cli getinfo
 ```
 
+This chain has zero block-mining subsidy, same as real Liquid - mining
+blocks never puts coins in anyone's wallet. To get L-BTC onto the
+swap-service node for testing (fund channels, try the plugins' RPCs), run:
+
+```bash
+dev/fund-swap.sh 10   # sends 10 L-BTC to cln-swap; see the script's own
+                       # header comment for where that L-BTC actually comes
+                       # from on a chain with no mining reward
+```
+
 `ember-server` itself is **not** in this file - run it on the host instead:
 
 ```bash

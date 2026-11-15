@@ -49,6 +49,13 @@ services:
       - -rpcpassword=embertest
       - -rpcport=7041
       - -validatepegin=0
+      # Like real Liquid, this chain has zero block-mining subsidy (verified:
+      # generatetoaddress mines fine, every coinbase output is worth 0) - the
+      # only way anything gets funded here is via this fixed supply, minted
+      # at genesis into a bare anyone-can-spend output. dev/fund-swap.sh
+      # claims it into a throwaway wallet once per (re)start and sends from
+      # there. 21,000,000, same unit scale as real L-BTC's 8 decimals.
+      - -initialfreecoins=2100000000000000
       - -printtoconsole=1
     ports:
       - "27040:7040"
