@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 use bip39::Mnemonic;
 use domain::ca::CertificateAuthority;
 use domain::registry::{NewNode, Registry};
+use proto::cln::node_client::NodeClient;
+use proto::cln::ConnectRequest;
 use proto::ember::scheduler::v1::scheduler_server::Scheduler;
 use proto::ember::scheduler::v1::{
     ChallengeRequest, ChallengeResponse, DeleteNodeRequest, DeleteNodeResponse, ListNodesRequest,
@@ -19,6 +21,7 @@ use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 use crate::auth;
+use crate::channel_cache::ChannelCache;
 use crate::config::Config;
 
 /// How long a `GetChallenge` nonce stays redeemable. Short enough that a
@@ -36,6 +39,11 @@ pub struct SchedulerService {
     ca: CertificateAuthority,
     k8s: NodeScheduler,
     config: Arc<Config>,
+    /// For the connect-to-swap-service-by-default step in `get_node_info`
+    /// — the same cache `NodeProxy`/`NodeResolver` use, so this doesn't
+    /// open a second, separate connection to a node already dialed
+    /// elsewhere.
+    channels: Arc<ChannelCache>,
     /// Keyed by the claimed `node_id` (auth pubkey) from `GetChallenge`,
     /// consumed (single use) by the matching `Register`/`Recover` call.
     /// In-memory and per-replica is fine: a challenge is only ever redeemed
@@ -50,6 +58,7 @@ impl SchedulerService {
         registry: Registry,
         ca: CertificateAuthority,
         k8s: NodeScheduler,
+        channels: Arc<ChannelCache>,
         config: Arc<Config>,
     ) -> Self {
         Self {
@@ -57,8 +66,55 @@ impl SchedulerService {
             ca,
             k8s,
             config,
+            channels,
             challenges: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Fire-and-forget: connects `node` to the configured swap service by
+    /// peer address, no channel. Called from `get_node_info` whenever a
+    /// node transitions into `Running` (first boot or waking from idle) -
+    /// never surfaced as an error to the caller, since `get_node_info`
+    /// itself must not fail just because the swap service happens to be
+    /// unreachable right now. No-op if `ember-cli set-swap-service` has
+    /// never configured one.
+    fn connect_to_swap_service(&self, grpc_addr: String) {
+        let registry = self.registry.clone();
+        let channels = self.channels.clone();
+        tokio::spawn(async move {
+            let (node_id, addr) = match registry.swap_service().await {
+                Ok(Some(pair)) => pair,
+                Ok(None) => return,
+                Err(e) => {
+                    tracing::warn!(error = %e, "reading swap service config");
+                    return;
+                }
+            };
+            let Some((host, port)) = addr.rsplit_once(':') else {
+                tracing::warn!(addr, "swap service addr must be host:port");
+                return;
+            };
+            let Ok(port) = port.parse::<u32>() else {
+                tracing::warn!(addr, "swap service addr port must be numeric");
+                return;
+            };
+            let result = async {
+                let channel = channels.get_or_connect(&grpc_addr).await?;
+                let mut client = NodeClient::new(channel);
+                client
+                    .connect_peer(ConnectRequest {
+                        id: node_id,
+                        host: Some(host.to_string()),
+                        port: Some(port),
+                    })
+                    .await?;
+                Ok::<(), Status>(())
+            }
+            .await;
+            if let Err(e) = result {
+                tracing::warn!(error = %e, grpc_addr, "connecting new node to swap service");
+            }
+        });
     }
 
     fn remember_challenge(&self, node_id: Vec<u8>, challenge: Vec<u8>) {
@@ -144,6 +200,13 @@ impl SchedulerService {
             network.to_string()
         };
 
+        let (swap_service_node_id, _) = self
+            .registry
+            .swap_service()
+            .await
+            .map_err(internal)?
+            .unzip();
+
         let spec = NodeDeploymentSpec {
             node_id: node_id_str.clone(),
             namespace: self.config.namespace.clone(),
@@ -159,6 +222,7 @@ impl SchedulerService {
                 server_key_pem: issued.key_pem.into_bytes(),
             },
             hsm_secret: domain::mnemonic::hsm_secret_file(mnemonic),
+            assetswap_provider: swap_service_node_id,
         };
 
         self.k8s.create_node(&spec).await.map_err(internal)?;
@@ -306,6 +370,14 @@ impl Scheduler for SchedulerService {
 
         let phase_str = db_phase(phase);
         if phase_str != record.phase {
+            // A transition into Running - whether this is the node's first
+            // boot or it just woke from idle, either way its peer
+            // connections (if any) were just dropped, so connect it to
+            // the swap service again. No-op (never surfaced to the
+            // caller) if `ember-cli set-swap-service` hasn't configured one.
+            if phase == NodePhase::Running {
+                self.connect_to_swap_service(record.grpc_addr.clone());
+            }
             // Best-effort: a failed write here just means the registry
             // reflects stale phase until the next status check.
             let _ = self.registry.set_phase(id, phase_str).await;

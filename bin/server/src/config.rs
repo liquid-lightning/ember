@@ -16,6 +16,17 @@ impl Environment {
     }
 }
 
+/// One entry of `SUPPORTED_ASSETS` — an asset `ListAssets` can offer, matching
+/// whatever `cln-swap`'s own `PRICETIERS_PAIRS`/`ASSETCHAN_ASSETS` actually
+/// quotes (see `infra/k8s/cln-swap/deployment.yaml`). `id` is the opaque
+/// Liquid asset id `assetswap-plugin`/`pricetiers-plugin` already use as a
+/// plain string — never interpreted here either, just carried through.
+pub struct SupportedAsset {
+    pub id: String,
+    pub symbol: String,
+    pub name: String,
+}
+
 pub struct Config {
     pub environment: Environment,
     pub disable_mtls: bool,
@@ -28,6 +39,9 @@ pub struct Config {
     pub storage_class: Option<String>,
     pub listen_addr: String,
     pub metrics_addr: String,
+    /// Assets `ListAssets` offers — empty (the default) until
+    /// `SUPPORTED_ASSETS` is actually set to something.
+    pub supported_assets: Vec<SupportedAsset>,
     /// Hostnames the public listener's own TLS certificate covers (see
     /// `main.rs`'s `ServerTlsConfig`) — whatever DNS name mobile clients
     /// and `ember-client` actually dial.
@@ -58,7 +72,7 @@ impl Config {
             disable_mtls,
             database_url: required("DATABASE_URL")?,
             namespace: or_default("K8S_NAMESPACE", "ember-nodes"),
-            cln_image: or_default("CLN_IMAGE", "ember/cln:master-e3d2377"),
+            cln_image: or_default("CLN_IMAGE", "ember/cln:liquid-evm-swap-0d9d4c4"),
             bitcoind_secret_name: or_default("BITCOIND_SECRET_NAME", "bitcoind-credentials"),
             network: or_default("LIGHTNING_NETWORK", "liquid-regtest"),
             storage_size: or_default("NODE_STORAGE_SIZE", "1Gi"),
@@ -72,6 +86,7 @@ impl Config {
                 .collect(),
             idle_reap_interval: duration_secs_env("IDLE_REAP_INTERVAL_SECS", 60)?,
             node_wake_timeout: duration_secs_env("NODE_WAKE_TIMEOUT_SECS", 30)?,
+            supported_assets: parse_supported_assets(&or_default("SUPPORTED_ASSETS", ""))?,
         })
     }
 }
@@ -93,6 +108,31 @@ fn duration_secs_env(key: &str, default_secs: u64) -> Result<std::time::Duration
 
 fn env_bool(key: &str) -> bool {
     matches!(std::env::var(key), Ok(v) if v == "true" || v == "1")
+}
+
+/// Parses `SUPPORTED_ASSETS`: comma-separated `id:symbol:name` entries,
+/// e.g. `lbtc:L-BTC:Liquid Bitcoin,usdt:L-USDt:Tether USD`. Empty input
+/// (the default) means no assets configured, not an error.
+fn parse_supported_assets(raw: &str) -> Result<Vec<SupportedAsset>, String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|entry| {
+            let mut parts = entry.splitn(3, ':');
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(id), Some(symbol), Some(name)) if !id.is_empty() && !symbol.is_empty() => {
+                    Ok(SupportedAsset {
+                        id: id.to_string(),
+                        symbol: symbol.to_string(),
+                        name: name.to_string(),
+                    })
+                }
+                _ => Err(format!(
+                    "SUPPORTED_ASSETS entry {entry:?} must be \"id:symbol:name\""
+                )),
+            }
+        })
+        .collect()
 }
 
 /// mTLS between ember-server and node pods is the only thing standing between a
@@ -143,5 +183,26 @@ mod tests {
         let err = duration_secs_env(key, 42).unwrap_err();
         assert!(err.contains(key));
         std::env::remove_var(key);
+    }
+
+    #[test]
+    fn parse_supported_assets_empty_string_is_no_assets() {
+        assert!(parse_supported_assets("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn parse_supported_assets_parses_multiple_entries() {
+        let assets =
+            parse_supported_assets("lbtc:L-BTC:Liquid Bitcoin,usdt:L-USDt:Tether USD").unwrap();
+        assert_eq!(assets.len(), 2);
+        assert_eq!(assets[0].id, "lbtc");
+        assert_eq!(assets[0].symbol, "L-BTC");
+        assert_eq!(assets[0].name, "Liquid Bitcoin");
+        assert_eq!(assets[1].id, "usdt");
+    }
+
+    #[test]
+    fn parse_supported_assets_rejects_malformed_entry() {
+        assert!(parse_supported_assets("lbtc:L-BTC:Liquid Bitcoin,justanid").is_err());
     }
 }

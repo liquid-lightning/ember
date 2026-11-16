@@ -30,3 +30,9 @@ x509-parser = "0.18.1"
 hex = "0.4"
 rcgen = "0.14.10"
 sqlx = { version = "0.8", default-features = false }
+# Decoding assetswap-plugin's own `assetinvoice` wrapper string server-side
+# (AssetsService::asset_invoice) - same base64 variant the plugin itself
+# encodes with (base64::engine::general_purpose::URL_SAFE_NO_PAD).
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

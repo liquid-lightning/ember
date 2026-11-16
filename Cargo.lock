@@ -2912,6 +2912,7 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bip39",
  "domain",
  "dotenvy",
@@ -2924,6 +2925,8 @@ dependencies = [
  "proto",
  "rcgen",
  "scheduler",
+ "serde",
+ "serde_json",
  "sqlx",
  "time",
  "tokio",

@@ -1,0 +1,201 @@
+// ember's own client-facing contract for cross-asset payments
+// (proto/ember/assets.proto) - NOT a mirror of CLN's own RPCs, unlike
+// node_proxy.rs. AssetInvoice/QuoteAssetInvoice/PayAssetInvoice proxy to
+// the caller's own node's cln.assetswap.v1.AssetSwap service (the small
+// grpc service infra/images/cln patches into cln-grpc - see that
+// Dockerfile's comment), reusing the same NodeResolver node_proxy.rs
+// does. ListAssets is pure server-side config, no per-node call at all.
+use std::sync::Arc;
+
+use base64::Engine as _;
+use proto::cln::assetswap::v1::asset_swap_client::AssetSwapClient;
+use proto::ember::assets::v1::assets_server::Assets;
+use proto::ember::assets::v1::{
+    Asset, AssetBalance, AssetInvoiceRequest, AssetInvoiceResponse, AssetQuoteTier,
+    GetAssetBalancesRequest, GetAssetBalancesResponse, GetSwapServiceRequest,
+    GetSwapServiceResponse, ListAssetsRequest, ListAssetsResponse, PayAssetInvoiceRequest,
+    PayAssetInvoiceResponse, QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse,
+};
+use serde::Deserialize;
+use tonic::transport::Channel;
+use tonic::{Code, Request, Response, Status};
+
+use crate::config::Config;
+use crate::node_resolver::NodeResolver;
+use domain::registry::Registry;
+
+pub struct AssetsService {
+    resolver: NodeResolver,
+    config: Arc<Config>,
+    registry: Registry,
+}
+
+impl AssetsService {
+    pub fn new(resolver: NodeResolver, config: Arc<Config>, registry: Registry) -> Self {
+        Self {
+            resolver,
+            config,
+            registry,
+        }
+    }
+
+    async fn client_for<T>(
+        &self,
+        request: &Request<T>,
+    ) -> Result<AssetSwapClient<Channel>, Status> {
+        let (_, channel) = self.resolver.resolve(request).await?;
+        Ok(AssetSwapClient::new(channel))
+    }
+}
+
+/// assetswap-plugin's own `assetinvoice` RPC wrapper format
+/// (`plugins/assetswap-plugin/src/assetinvoice.rs`'s `AssetInvoiceWrapper`,
+/// base64 URL_SAFE_NO_PAD-encoded JSON) - decoded here purely so
+/// `AssetInvoiceResponse` can carry `bolt11`/`payment_hash` for display,
+/// since the underlying plugin RPC only returns the wrapped string itself.
+#[derive(Deserialize)]
+struct AssetInvoiceWrapper {
+    bolt11: String,
+    payment_hash: String,
+}
+
+fn decode_wrapper_for_display(wrapped: &str) -> (String, String) {
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(wrapped)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<AssetInvoiceWrapper>(&bytes).ok());
+    match decoded {
+        Some(w) => (w.bolt11, w.payment_hash),
+        // Best-effort: a malformed wrapper still gets returned to the
+        // caller as-is (the per-node RPC already succeeded), just without
+        // the convenience fields - the caller has `wrapped` either way.
+        None => (String::new(), String::new()),
+    }
+}
+
+#[tonic::async_trait]
+impl Assets for AssetsService {
+    async fn list_assets(
+        &self,
+        _request: Request<ListAssetsRequest>,
+    ) -> Result<Response<ListAssetsResponse>, Status> {
+        let assets = self
+            .config
+            .supported_assets
+            .iter()
+            .map(|a| Asset {
+                id: a.id.clone(),
+                symbol: a.symbol.clone(),
+                name: a.name.clone(),
+            })
+            .collect();
+        Ok(Response::new(ListAssetsResponse { assets }))
+    }
+
+    async fn asset_invoice(
+        &self,
+        request: Request<AssetInvoiceRequest>,
+    ) -> Result<Response<AssetInvoiceResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let req = request.into_inner();
+        let result = client
+            .asset_invoice(proto::cln::assetswap::v1::AssetInvoiceRequest {
+                amount_msat: req.amount_msat,
+                label: req.label,
+                description: req.description,
+                asset: req.asset,
+            })
+            .await?
+            .into_inner();
+        let (bolt11, payment_hash) = decode_wrapper_for_display(&result.wrapped);
+        Ok(Response::new(AssetInvoiceResponse {
+            wrapped: result.wrapped,
+            bolt11,
+            payment_hash,
+        }))
+    }
+
+    async fn quote_asset_invoice(
+        &self,
+        request: Request<QuoteAssetInvoiceRequest>,
+    ) -> Result<Response<QuoteAssetInvoiceResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let req = request.into_inner();
+        let result = client
+            .quote_asset_invoice(proto::cln::assetswap::v1::QuoteAssetInvoiceRequest {
+                wrapped: req.wrapped,
+            })
+            .await?
+            .into_inner();
+        Ok(Response::new(QuoteAssetInvoiceResponse {
+            from_asset: result.from_asset,
+            rate_ppm: result.rate_ppm,
+            fee_base_msat: result.fee_base_msat,
+            tiers: result
+                .tiers
+                .into_iter()
+                .map(|t| AssetQuoteTier {
+                    name: t.name,
+                    rate_ppm: t.rate_ppm,
+                    from_amount_msat: t.from_amount_msat,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn pay_asset_invoice(
+        &self,
+        request: Request<PayAssetInvoiceRequest>,
+    ) -> Result<Response<PayAssetInvoiceResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let req = request.into_inner();
+        let result = client
+            .pay_asset_invoice(proto::cln::assetswap::v1::PayAssetInvoiceRequest {
+                wrapped: req.wrapped,
+                tier: req.tier,
+                from_asset: req.from_asset,
+                from_amount_msat: req.from_amount_msat,
+            })
+            .await?
+            .into_inner();
+        Ok(Response::new(PayAssetInvoiceResponse {
+            payment_preimage: result.payment_preimage,
+            status: result.status,
+        }))
+    }
+
+    async fn get_asset_balances(
+        &self,
+        request: Request<GetAssetBalancesRequest>,
+    ) -> Result<Response<GetAssetBalancesResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let result = client
+            .list_asset_balances(proto::cln::assetswap::v1::ListAssetBalancesRequest {})
+            .await?
+            .into_inner();
+        Ok(Response::new(GetAssetBalancesResponse {
+            balances: result
+                .balances
+                .into_iter()
+                .map(|b| AssetBalance {
+                    asset: b.asset,
+                    channel_balance_msat: b.channel_balance_msat,
+                    onchain_balance_msat: b.onchain_balance_msat,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn get_swap_service(
+        &self,
+        _request: Request<GetSwapServiceRequest>,
+    ) -> Result<Response<GetSwapServiceResponse>, Status> {
+        let (node_id, addr) = self
+            .registry
+            .swap_service()
+            .await
+            .map_err(|e| Status::new(Code::Internal, e.to_string()))?
+            .unzip();
+        Ok(Response::new(GetSwapServiceResponse { node_id, addr }))
+    }
+}

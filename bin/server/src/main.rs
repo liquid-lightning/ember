@@ -1,8 +1,10 @@
+mod assets_service;
 mod auth;
 mod channel_cache;
 mod config;
 mod idle_reaper;
 mod node_proxy;
+mod node_resolver;
 mod scheduler_service;
 
 use std::sync::Arc;
@@ -10,7 +12,9 @@ use std::sync::Arc;
 use channel_cache::ChannelCache;
 use domain::registry::Registry;
 use metrics_exporter_prometheus::PrometheusBuilder;
+use node_resolver::NodeResolver;
 use proto::cln::node_server::NodeServer;
+use proto::ember::assets::v1::assets_server::AssetsServer;
 use proto::ember::scheduler::v1::scheduler_server::SchedulerServer;
 use scheduler::NodeScheduler;
 use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
@@ -77,12 +81,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .client_ca_root(Certificate::from_pem(ca.ca_cert_pem()))
         .client_auth_optional(false);
 
-    let node_proxy = node_proxy::NodeProxy::new(
+    let resolver = NodeResolver::new(
         registry.clone(),
         channels.clone(),
         k8s.clone(),
         config.node_wake_timeout,
     );
+    let node_proxy = node_proxy::NodeProxy::new(resolver.clone());
+    let assets_service =
+        assets_service::AssetsService::new(resolver, config.clone(), registry.clone());
 
     tokio::spawn(idle_reaper::run(
         registry.clone(),
@@ -92,7 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
 
     let scheduler_service =
-        scheduler_service::SchedulerService::new(registry, ca, k8s, config.clone());
+        scheduler_service::SchedulerService::new(registry, ca, k8s, channels, config.clone());
 
     tracing::info!(
         addr = %config.listen_addr,
@@ -106,6 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(TraceLayer::new_for_grpc().on_request(record_request))
         .add_service(NodeServer::new(node_proxy))
         .add_service(SchedulerServer::new(scheduler_service))
+        .add_service(AssetsServer::new(assets_service))
         .serve(addr)
         .await?;
 
