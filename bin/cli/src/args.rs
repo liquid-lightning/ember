@@ -92,6 +92,25 @@ pub enum Command {
         /// New maximum node count.
         count: i32,
     },
+    /// Sets (or clears) the shared swap-service node every freshly
+    /// provisioned node gets peer-connected to by default (no channel -
+    /// see scheduler_service.rs's connect_to_swap_service) and is told to
+    /// trust for cross-asset swaps (ASSETSWAP_PROVIDER). Empty/unconfigured
+    /// by default. Read live - no server restart needed. Talks to the
+    /// database directly, not to ember-server's gRPC endpoint. Pass
+    /// neither --node-id nor --addr to clear it back to unconfigured.
+    SetSwapService {
+        /// Postgres connection string ember-server itself uses
+        /// (`DATABASE_URL`)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// The swap-service node's own node id (pubkey).
+        #[arg(long)]
+        node_id: Option<String>,
+        /// The swap-service node's address, as `host:port`.
+        #[arg(long)]
+        addr: Option<String>,
+    },
 }
 
 impl Command {

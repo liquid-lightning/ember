@@ -44,6 +44,15 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         return scheduler::set_max_nodes(database_url, *count).await;
     }
 
+    if let Command::SetSwapService {
+        database_url,
+        node_id,
+        addr,
+    } = &cli.command
+    {
+        return scheduler::set_swap_service(database_url, node_id.clone(), addr.clone()).await;
+    }
+
     if cli.command.requires_user_id() && cli.user_id.is_none() {
         return Err("this command requires --user-id (or EMBER_CLI_USER_ID)".into());
     }
@@ -63,5 +72,6 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::GenAppCert { .. } => unreachable!("handled before connecting"),
         Command::SetIdleTimeout { .. } => unreachable!("handled before connecting"),
         Command::SetMaxNodes { .. } => unreachable!("handled before connecting"),
+        Command::SetSwapService { .. } => unreachable!("handled before connecting"),
     }
 }

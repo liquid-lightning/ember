@@ -46,6 +46,23 @@ pub async fn set_max_nodes(database_url: &str, count: i32) -> Result<(), CliErro
     Ok(())
 }
 
+pub async fn set_swap_service(
+    database_url: &str,
+    node_id: Option<String>,
+    addr: Option<String>,
+) -> Result<(), CliError> {
+    let registry = domain::registry::Registry::connect(database_url).await?;
+    registry.migrate().await?;
+    registry
+        .set_swap_service(node_id.clone(), addr.clone())
+        .await?;
+    match (node_id, addr) {
+        (Some(node_id), Some(addr)) => println!("swap service set to {node_id}@{addr}"),
+        _ => println!("swap service cleared (unconfigured)"),
+    }
+    Ok(())
+}
+
 pub async fn get_challenge(channel: Channel) -> Result<(), CliError> {
     let mut client = SchedulerClient::new(channel);
     // No real node_id to hand in from this CLI (see the note on
