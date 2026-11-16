@@ -249,6 +249,37 @@ impl Registry {
         Ok(())
     }
 
+    /// The shared swap-service node's id + address, if `ember-cli
+    /// set-swap-service` has ever set one. `None` (the default - an
+    /// unconfigured deployment) when either half is unset, since a bare
+    /// node id or bare address alone is useless to
+    /// `connect_to_swap_service`.
+    pub async fn swap_service(&self) -> Result<Option<(String, String)>, sqlx::Error> {
+        let row: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT swap_service_node_id, swap_service_addr FROM settings LIMIT 1")
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.and_then(|(node_id, addr)| node_id.zip(addr)))
+    }
+
+    /// What `ember-cli set-swap-service` calls. Either argument `None`
+    /// clears that half back to unconfigured.
+    pub async fn set_swap_service(
+        &self,
+        node_id: Option<String>,
+        addr: Option<String>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO settings (id, swap_service_node_id, swap_service_addr) VALUES (true, $1, $2)
+             ON CONFLICT (id) DO UPDATE SET swap_service_node_id = $1, swap_service_addr = $2",
+        )
+        .bind(node_id)
+        .bind(addr)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Total nodes currently provisioned, any phase - what `max_nodes` caps.
     pub async fn count_nodes(&self) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar("SELECT COUNT(*) FROM nodes")
@@ -433,6 +464,33 @@ mod tests {
         // Restore the documented default so other tests/manual runs against
         // this same database aren't left with a surprising value.
         registry.set_idle_timeout(900).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn swap_service_defaults_to_none_and_set_swap_service_round_trips_and_clears() {
+        let Some(database_url) = test_database_url() else {
+            eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
+            return;
+        };
+        let registry = Registry::connect(&database_url).await.unwrap();
+        registry.migrate().await.unwrap();
+
+        // Clear first: unlike idle_timeout/max_nodes, None is itself the
+        // documented default, and a prior test run may have left a value.
+        registry.set_swap_service(None, None).await.unwrap();
+        assert_eq!(registry.swap_service().await.unwrap(), None);
+
+        registry
+            .set_swap_service(Some("node123".to_string()), Some("host:1234".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(
+            registry.swap_service().await.unwrap(),
+            Some(("node123".to_string(), "host:1234".to_string()))
+        );
+
+        registry.set_swap_service(None, None).await.unwrap();
+        assert_eq!(registry.swap_service().await.unwrap(), None);
     }
 
     #[tokio::test]
