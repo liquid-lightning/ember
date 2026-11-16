@@ -6,6 +6,7 @@ set -euo pipefail
 : "${BITCOIN_RPCUSER:?BITCOIN_RPCUSER is required}"
 : "${BITCOIN_RPCPASSWORD:?BITCOIN_RPCPASSWORD is required}"
 : "${CLN_GRPC_PORT:=9736}"
+: "${ASSETSWAP_MODE:=client}"
 : "${ASSETSWAP_PROVIDER:=}"
 : "${PRICETIERS_PAIRS:=}"
 : "${ASSETCHAN_ASSETS:=}"
@@ -38,6 +39,18 @@ EOF
 # this, lightningd rejects the config outright with "unknown option".
 echo "important-plugin=${PLUGIN_DIR}/assetswap-plugin" >> "${conf_file}"
 echo "important-plugin=${PLUGIN_DIR}/pricetiers-plugin" >> "${conf_file}"
+
+# "client" (default - every per-user node) or "server" (cln-swap only -
+# see infra/k8s/cln-swap/deployment.yaml). Written explicitly either way,
+# never left to assetswap-plugin's own default, so which role a node
+# plays is always visible in its rendered config, not implicit. See
+# plugins/assetswap-plugin/src/config.rs's Mode doc comment for exactly
+# what each one can and can't do.
+case "${ASSETSWAP_MODE}" in
+    client | server) ;;
+    *) echo "ASSETSWAP_MODE must be \"client\" or \"server\", got ${ASSETSWAP_MODE@Q}" >&2; exit 1 ;;
+esac
+echo "assetswap-mode=${ASSETSWAP_MODE}" >> "${conf_file}"
 
 # A per-user (payer) node: trust this provider for cross-asset swaps.
 # Unset on cln-swap - it's the provider, not a payer, and never needs to

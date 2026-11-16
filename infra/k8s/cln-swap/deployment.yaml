@@ -56,7 +56,7 @@ spec:
         - name: lightningd
           # Same image every per-user node runs (../../images/cln/) - the
           # plugins turned on below are what makes this node the provider.
-          image: ember/cln:liquid-evm-swap-0d9d4c4
+          image: ember/cln:liquid-evm-swap-724c9f5
           # See infra/k8s/ember/deployment.yaml's identical comment: this
           # locally-built image is never pushed anywhere, so a plain
           # cluster must not try to re-pull it.
@@ -84,6 +84,13 @@ spec:
                 secretKeyRef:
                   name: bitcoind-credentials
                   key: rpcpassword
+            # This is the shared swap-provider - the one node that may
+            # actually settle leg-1 HTLCs (plugins/assetswap-plugin's
+            # on_htlc_accepted). Every other node ember-server provisions
+            # is "client" (crates/scheduler/src/manifests.rs) and refuses
+            # to. See config::Mode's own doc comment in that plugin.
+            - name: ASSETSWAP_MODE
+              value: server
             # The pairs this node will actually quote/settle swaps for -
             # entrypoint.sh's own comment has the from:to:rate_ppm:fee
             # format. Empty until a real second asset is issued.

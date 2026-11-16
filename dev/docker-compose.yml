@@ -77,6 +77,11 @@ services:
       BITCOIN_RPCPORT: "7041"
       BITCOIN_RPCUSER: ember
       BITCOIN_RPCPASSWORD: embertest
+      # The payer side: assetinvoice/quoteassetinvoice/payassetinvoice/
+      # assetbalances work, but on_htlc_accepted never settles a swap -
+      # cln-swap below is "server", the reverse. See
+      # plugins/assetswap-plugin/src/config.rs's Mode doc comment.
+      ASSETSWAP_MODE: client
       # cln-swap's own node_id, so this node's assetswap-plugin trusts it
       # for cross-asset swaps - not known ahead of time (cln-swap
       # self-generates its identity on first boot), so this is a one-time
@@ -101,6 +106,10 @@ services:
       BITCOIN_RPCPORT: "7041"
       BITCOIN_RPCUSER: ember
       BITCOIN_RPCPASSWORD: embertest
+      # This is the shared swap-provider: the one node that may actually
+      # settle leg-1 HTLCs. `cln` above is "client" - the reverse. See
+      # plugins/assetswap-plugin/src/config.rs's Mode doc comment.
+      ASSETSWAP_MODE: server
       # Blank until a second test asset actually exists on this chain
       # (elements-cli issueasset + assetchan-open) - see dev/README.md's
       # "Testing cross-asset payments locally".

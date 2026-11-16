@@ -125,6 +125,18 @@ fn assetswap_provider_env_var_set_when_configured() {
 }
 
 #[test]
+fn assetswap_mode_env_var_is_always_client() {
+    let sts = build_stateful_set(&test_spec());
+    let pod_spec = sts.spec.unwrap().template.spec.unwrap();
+    let env = pod_spec.containers[0].env.as_ref().unwrap();
+    let mode = env
+        .iter()
+        .find(|e| e.name == "ASSETSWAP_MODE")
+        .expect("ASSETSWAP_MODE env var must always be set");
+    assert_eq!(mode.value.as_deref(), Some("client"));
+}
+
+#[test]
 fn volume_claim_template_requests_the_configured_storage_size() {
     let sts = build_stateful_set(&test_spec());
     let templates = sts.spec.unwrap().volume_claim_templates.unwrap();

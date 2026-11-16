@@ -150,6 +150,17 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
             value: Some(spec.network.clone()),
             ..Default::default()
         },
+        // Every node ember-server itself provisions is a per-user payer,
+        // never the shared swap-provider (that's cln-swap, deployed
+        // separately and statically - infra/k8s/cln-swap/deployment.yaml
+        // - with ASSETSWAP_MODE=server). Written explicitly, same as
+        // infra/images/cln/entrypoint.sh's own default, so it's never
+        // left implicit which role a node's config actually renders.
+        EnvVar {
+            name: "ASSETSWAP_MODE".to_string(),
+            value: Some("client".to_string()),
+            ..Default::default()
+        },
         bitcoind_env_var(
             "BITCOIN_RPCCONNECT",
             "rpcconnect",
