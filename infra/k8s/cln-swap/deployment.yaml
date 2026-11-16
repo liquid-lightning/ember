@@ -1,11 +1,12 @@
 # The swap-service node: a single, shared CLN instance that holds channels
-# in more than one Liquid asset and runs the assetswap/pricetiers plugins
-# (see this directory's Dockerfile) to let a node with only asset-A
-# channels pay an asset-B invoice, and vice versa. A StatefulSet, not a
-# Deployment, and not part of ember-server's own per-node scheduler
-# (crates/scheduler) - there's exactly one of this, it's operator-managed
-# like elementsd (infra/k8s/elementsd/), not created/destroyed by
-# RegisterNode.
+# in more than one Liquid asset and runs the assetswap/pricetiers/assetchan
+# plugins (see ../../images/cln/Dockerfile - the same image every per-user
+# node runs, just with different plugins turned on at runtime) to let a
+# node with only asset-A channels pay an asset-B invoice, and vice versa. A
+# StatefulSet, not a Deployment, and not part of ember-server's own
+# per-node scheduler (crates/scheduler) - there's exactly one of this,
+# it's operator-managed like elementsd (infra/k8s/elementsd/), not
+# created/destroyed by RegisterNode.
 #
 #   kubectl apply -f infra/k8s/cln-swap/
 #
@@ -13,20 +14,27 @@
 # (confirmed: no pre-provisioned identity needed here, unlike per-user nodes
 # whose hsm_secret is derived from the user's mnemonic by ember's domain
 # crate) - back up the PVC once real funds are involved, same as any CLN
-# node's wallet.
+# node's wallet. Every per-user node's ASSETSWAP_PROVIDER
+# (crates/scheduler/src/manifests.rs) needs this node's own node_id
+# (`lightning-cli getinfo`'s `id`) - and ember-server's swap-service
+# setting (a live DB setting now, set via `ember-cli set-swap-service`,
+# not an env var) needs it too, for the connect-by-default step
+# (bin/server/src/scheduler_service.rs).
 #
 # Reuses the cluster's existing bitcoind-credentials secret (infra/README.md)
 # - this node talks to the same shared elementsd every other CLN pod does.
+# assetchan.py also reuses those same creds for its own elementsd calls by
+# default (see ASSETCHAN_ELEMENTS_WALLET below).
 #
-# Operating it (no UI/automation wired up here - see CROSS_ASSET_SWAP.md in
-# the fork this image is built from for the full RPC set):
+# Operating it (no UI/automation wired up here - see CROSS_ASSET_SWAP.md and
+# contrib/assetchan/DESIGN.md in the fork this image is built from for the
+# full RPC set):
 #
 #   kubectl exec -it -n ember-nodes cln-swap-0 -- lightning-cli getinfo
 #   kubectl exec -it -n ember-nodes cln-swap-0 -- lightning-cli \
-#     fundchannel <peer-asset-A> <amount> --asset=<asset-A-id>
+#     assetchan-open <peer-id> <amount> <asset-id>
 #   kubectl exec -it -n ember-nodes cln-swap-0 -- lightning-cli \
-#     fundchannel <peer-asset-B> <amount> --asset=<asset-B-id>
-#   kubectl exec -it -n ember-nodes cln-swap-0 -- lightning-cli pricetiers-set ...
+#     assetchan-listchannels
 
 apiVersion: apps/v1
 kind: StatefulSet
@@ -46,14 +54,16 @@ spec:
     spec:
       containers:
         - name: lightningd
-          image: ember/cln-swap:asset-swap-e8879d8
+          # Same image every per-user node runs (../../images/cln/) - the
+          # plugins turned on below are what makes this node the provider.
+          image: ember/cln:liquid-evm-swap-0d9d4c4
           # See infra/k8s/ember/deployment.yaml's identical comment: this
           # locally-built image is never pushed anywhere, so a plain
           # cluster must not try to re-pull it.
           imagePullPolicy: IfNotPresent
           env:
             - name: LIGHTNINGD_NETWORK
-              value: liquid-regtest
+              value: liquid-testnet
             - name: BITCOIN_RPCCONNECT
               valueFrom:
                 secretKeyRef:
@@ -74,6 +84,16 @@ spec:
                 secretKeyRef:
                   name: bitcoind-credentials
                   key: rpcpassword
+            # The pairs this node will actually quote/settle swaps for -
+            # entrypoint.sh's own comment has the from:to:rate_ppm:fee
+            # format. Empty until a real second asset is issued.
+            - name: PRICETIERS_PAIRS
+              value: ""
+            # Which issued-asset channels this node is willing to hold -
+            # also what turns the assetchan.py plugin on at all. Empty
+            # until a real second asset is issued.
+            - name: ASSETCHAN_ASSETS
+              value: ""
           ports:
             - name: p2p
               containerPort: 9735

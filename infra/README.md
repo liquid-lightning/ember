@@ -40,8 +40,8 @@ from (ECR, GCR, a private registry, etc).
 # source from a pinned fork commit (see the Dockerfile's header comment) -
 # expect this to take several minutes, not seconds, unlike pulling a
 # prebuilt tag.
-docker build -t <registry>/ember-cln:master-e3d2377 infra/images/cln
-docker push <registry>/ember-cln:master-e3d2377
+docker build -t <registry>/ember-cln:liquid-evm-swap-0d9d4c4 infra/images/cln
+docker push <registry>/ember-cln:liquid-evm-swap-0d9d4c4
 
 # ember-server - build context is the REPO ROOT, not infra/images/server,
 # since the Dockerfile's builder stage runs `cargo build` over the whole

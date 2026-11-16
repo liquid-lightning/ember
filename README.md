@@ -105,12 +105,18 @@ tag. This builds CLN from source from a pinned fork commit (see the Dockerfile's
 header comment) and takes several minutes, not seconds:
 
 ```bash
-docker build -t ember/cln:master-e3d2377 infra/images/cln
+docker build -t ember/cln:liquid-evm-swap-0d9d4c4 infra/images/cln
 ```
 
-If your cluster's nodes don't share your local Docker image cache (true for Docker
-Desktop's `kind`-based Kubernetes), push that image to a registry the cluster can pull
-from first.
+Tag it to match whatever `CLN_IMAGE`/`infra/k8s/ember/deployment.yaml`'s
+`CLN_IMAGE` and `infra/k8s/cln-swap/deployment.yaml`'s `image:` actually
+reference - `infra/images/cln/Dockerfile`'s `LIGHTNING_FORK_COMMIT` is the
+source of truth for which commit that tag should be built from.
+
+If your cluster's nodes don't share your local Docker image cache (true for a
+real remote cluster, but not Docker Desktop's own built-in Kubernetes, which
+shares the host's Docker daemon directly), push that image to a registry the
+cluster can pull from first.
 
 ## Deploying to a real cluster
 

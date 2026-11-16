@@ -36,11 +36,23 @@ spec:
             - name: K8S_NAMESPACE
               value: ember-nodes
             - name: CLN_IMAGE
-              value: ember/cln:master-e3d2377
+              value: ember/cln:liquid-evm-swap-0d9d4c4
             - name: LIGHTNING_NETWORK
               value: liquid-regtest
             - name: RUST_LOG
               value: info
+            # Cross-asset payments (see dev/README.md's "Testing
+            # cross-asset payments locally" for the local-dev version of
+            # this) - the assets ListAssets offers. The swap service's own
+            # node_id/address (cln-swap's `lightning-cli getinfo .id` and
+            # its host:port) is a live DB setting now, not an env var - set
+            # it once infra/k8s/cln-swap is deployed via:
+            #   ember-cli set-swap-service --database-url <...> \
+            #     --node-id <cln-swap's node id> \
+            #     --addr cln-swap.ember-nodes.svc.cluster.local:9735
+            # Leave it unset (the default) to turn the whole feature off.
+            # - name: SUPPORTED_ASSETS
+            #   value: "lbtc:L-BTC:Liquid Bitcoin"
             # Hostnames the public listener's own mTLS certificate covers -
             # see the root README's "Auth" section. Edit to whatever DNS
             # name callers actually dial before deploying for real.
