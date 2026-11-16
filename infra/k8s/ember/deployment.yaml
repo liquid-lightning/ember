@@ -36,7 +36,7 @@ spec:
             - name: K8S_NAMESPACE
               value: ember-nodes
             - name: CLN_IMAGE
-              value: ember/cln:liquid-evm-swap-0d9d4c4
+              value: ember/cln:liquid-evm-swap-724c9f5
             - name: LIGHTNING_NETWORK
               value: liquid-regtest
             - name: RUST_LOG

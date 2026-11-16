@@ -72,7 +72,7 @@ impl Config {
             disable_mtls,
             database_url: required("DATABASE_URL")?,
             namespace: or_default("K8S_NAMESPACE", "ember-nodes"),
-            cln_image: or_default("CLN_IMAGE", "ember/cln:liquid-evm-swap-0d9d4c4"),
+            cln_image: or_default("CLN_IMAGE", "ember/cln:liquid-evm-swap-724c9f5"),
             bitcoind_secret_name: or_default("BITCOIND_SECRET_NAME", "bitcoind-credentials"),
             network: or_default("LIGHTNING_NETWORK", "liquid-regtest"),
             storage_size: or_default("NODE_STORAGE_SIZE", "1Gi"),

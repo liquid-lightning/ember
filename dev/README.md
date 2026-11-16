@@ -116,7 +116,7 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `DISABLE_MTLS` | no | `false` | Development only: skip mTLS to node pods. Startup fails if set with `ENVIRONMENT=production`. |
 | `DATABASE_URL` | yes | - | Postgres connection string for the node registry. |
 | `K8S_NAMESPACE` | no | `ember-nodes` | Kubernetes namespace ember-server manages nodes in. |
-| `CLN_IMAGE` | no | `ember/cln:liquid-evm-swap-0d9d4c4` | Image tag used for each node's StatefulSet. |
+| `CLN_IMAGE` | no | `ember/cln:liquid-evm-swap-724c9f5` | Image tag used for each node's StatefulSet. |
 | `BITCOIND_SECRET_NAME` | no | `bitcoind-credentials` | Name of the k8s Secret holding the chain backend's RPC credentials (named "bitcoind" for historical reasons; points at elementsd now). |
 | `LIGHTNING_NETWORK` | no | `liquid-regtest` | Network CLN nodes are configured for. |
 | `NODE_STORAGE_SIZE` | no | `1Gi` | PVC size requested for each node's StatefulSet. |
@@ -152,7 +152,7 @@ K8S_NAMESPACE=ember-nodes
 
 # Image tag the scheduler uses when creating each node's StatefulSet. Built from
 # a pinned commit of a CLN fork that adds Liquid support - see infra/images/cln/Dockerfile.
-CLN_IMAGE=ember/cln:liquid-evm-swap-0d9d4c4
+CLN_IMAGE=ember/cln:liquid-evm-swap-724c9f5
 
 # Name of the k8s Secret holding the chain backend's RPC credentials, mounted into
 # every node pod. Named "bitcoind" for historical reasons - CLN's own bcli plugin

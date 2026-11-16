@@ -105,7 +105,7 @@ tag. This builds CLN from source from a pinned fork commit (see the Dockerfile's
 header comment) and takes several minutes, not seconds:
 
 ```bash
-docker build -t ember/cln:liquid-evm-swap-0d9d4c4 infra/images/cln
+docker build -t ember/cln:liquid-evm-swap-724c9f5 infra/images/cln
 ```
 
 Tag it to match whatever `CLN_IMAGE`/`infra/k8s/ember/deployment.yaml`'s
