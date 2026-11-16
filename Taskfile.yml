@@ -5,7 +5,12 @@ version: "3"
 # from containers doesn't work with this machine's Docker Desktop setup).
 
 vars:
-  COMPOSE: docker compose -f dev/docker-compose.yml
+  # --env-file: so compose substitutes ${ASSETSWAP_PROVIDER_NODEID}/etc.
+  # (docker-compose.yml) from the same dev/.env file ember-server's own
+  # dotenvy load already uses - compose's own automatic .env lookup is
+  # relative to wherever it's invoked from (repo root here), not next to
+  # the compose file, so this needs to be explicit.
+  COMPOSE: docker compose -f dev/docker-compose.yml --env-file dev/.env
   SERVER_BIN: ./target/debug/ember-server
   PID_FILE: dev/.server.pid
   LOG_FILE: dev/.server.log
@@ -14,13 +19,14 @@ tasks:
   up:
     desc: Start the compose stack (Postgres/bitcoind/cln) and ember-server on the host.
     cmds:
-      - test -f dev/.env || cp dev/.env.example dev/.env
+      - task: ensure-dotenv
       - "{{.COMPOSE}} up -d --wait"
       - task: start-server
 
   build:
     desc: Build the compose images and the server binary, then start everything.
     cmds:
+      - task: ensure-dotenv
       - "{{.COMPOSE}} build"
       - cargo build --package server
       - task: up
@@ -29,12 +35,14 @@ tasks:
     desc: Stop ember-server and the compose stack (keeps volumes/data).
     cmds:
       - task: stop-server
+      - task: ensure-dotenv
       - "{{.COMPOSE}} down"
 
   clean:
     desc: Stop everything and remove compose volumes and locally built images.
     cmds:
       - task: stop-server
+      - task: ensure-dotenv
       - "{{.COMPOSE}} down --volumes --rmi local"
       - rm -f {{.PID_FILE}} {{.LOG_FILE}}
 
@@ -77,6 +85,14 @@ tasks:
       - task: test
 
   # --- internal helpers -----------------------------------------------------
+
+  # {{.COMPOSE}}'s own --env-file dev/.env (above) needs that file to
+  # exist, or compose errors outright - every task that invokes
+  # {{.COMPOSE}} depends on this first, not just `up`.
+  ensure-dotenv:
+    internal: true
+    cmds:
+      - test -f dev/.env || cp dev/.env.example dev/.env
 
   # Both use `bash -c` explicitly: Task's default (embedded, non-system)
   # shell interpreter doesn't handle `&` backgrounding / `$!` correctly

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Funds the local swap-service CLN node (dev/docker-compose.yml's cln-swap
-# service) with on-chain L-BTC on this disposable liquid-regtest chain, so
-# it has something to open asset channels with for testing
-# infra/k8s/cln-swap's assetswap/pricetiers plugins.
+# service) with on-chain L-BTC on this local liquid-regtest chain, so it
+# has something to open asset channels with for testing its
+# assetswap/pricetiers/assetchan plugins.
 #
 # liquid-regtest, like real Liquid, has zero block-mining subsidy (verified
 # directly: generatetoaddress mines blocks fine, but every coinbase output
@@ -15,11 +15,11 @@
 # container (idempotent - skips the claim if the wallet's already funded),
 # then sends from it like any normal wallet from then on.
 #
-# elementsd has no persistent volume in docker-compose.yml (disposable
-# chain, by design) - recreating that container (not just restarting it)
-# resets all of this, including the faucet wallet, back to zero. If you do
-# that, the `cln`/`cln-swap` containers' own volumes will still point at the
-# old (now-gone) chain and need `docker compose down -v` to match.
+# elementsd's volume persists across a plain `down`/`up` (so does the
+# faucet wallet claimed below) - only `down --volumes` (or `task clean`)
+# resets the chain back to genesis, including the faucet. If you do that,
+# the `cln`/`cln-swap` containers' own volumes will still point at the
+# old (now-gone) chain and need the same `--volumes` flag to match.
 #
 # Usage: dev/fund-swap.sh [amount-in-L-BTC]  (default: 10)
 set -euo pipefail

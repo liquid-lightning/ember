@@ -19,19 +19,22 @@ sets the same env vars directly on the container (see `infra/k8s/ember/deploymen
 docker compose -f dev/docker-compose.yml up -d
 ```
 
-Brings up Postgres, elementsd (Liquid), a standalone CLN node (built from
-`infra/images/cln`), and a standalone swap-service CLN node (built from
-`infra/k8s/cln-swap` - the one running the assetswap/pricetiers plugins; see
-that directory's `deployment.yaml` comment for what it's for and how to drive
-it). The Compose project is explicitly named `dev-ember` (see the file's top
-comment) so it can't collide with some other, unrelated repo's compose file
-that also happens to live in a `dev/` directory - Compose defaults the
-project name to the directory's basename otherwise, and that collision will
-silently recreate someone else's containers. For the same reason, ports are
+Brings up Postgres, elementsd (Liquid), a standalone CLN node, and a
+standalone swap-service CLN node (see `infra/k8s/cln-swap/deployment.yaml`
+for what it's for) - both built from the same `infra/images/cln` image
+(which plugins/config are active is runtime env vars, not a different
+image per role - see that Dockerfile's own header comment). The Compose
+project is explicitly named `dev-ember` (see the file's top comment) so it
+can't collide with some other, unrelated repo's compose file that also
+happens to live in a `dev/` directory - Compose defaults the project name
+to the directory's basename otherwise, and that collision will silently
+recreate someone else's containers. For the same reason, ports are
 deliberately off the common defaults (`5533` for Postgres, `27040`/`27041` for
 elementsd, `19735`/`19736` for the plain CLN node, `29735`/`29736` for the
 swap-service one) - but no port choice is collision-proof, so check `docker
-ps` before assuming these are free.
+ps` before assuming these are free. `elementsd`'s and both CLN nodes'
+volumes persist across a plain `down`/`up` - only `down --volumes` (or
+`task clean`) resets the chain and anything minted on it.
 
 The swap-service container self-generates its own `hsm_secret` into its
 volume on first boot (no pre-provisioned identity, unlike per-user nodes) -
@@ -51,6 +54,40 @@ dev/fund-swap.sh 10   # sends 10 L-BTC to cln-swap; see the script's own
                        # header comment for where that L-BTC actually comes
                        # from on a chain with no mining reward
 ```
+
+### Testing cross-asset payments locally
+
+1. Bring the stack up (`task up` or the `docker compose` line above) and read
+   `cln-swap`'s node_id:
+   ```bash
+   docker compose -f dev/docker-compose.yml exec cln-swap lightning-cli getinfo
+   ```
+2. Fill its `id` into `dev/.env` as `ASSETSWAP_PROVIDER_NODEID`
+   (substituted into the `cln` service's own config by
+   `docker-compose.yml`) and tell `ember-server` about it with:
+   ```bash
+   ember-cli set-swap-service --database-url "$DATABASE_URL" \
+     --node-id <cln-swap's node id> --addr cln-swap:9735
+   ```
+   (a live DB setting, not an env var - takes effect immediately, no
+   restart of `ember-server` needed). Restart (`task down && task up`) so
+   `cln` picks up its new `ASSETSWAP_PROVIDER`.
+3. Mint a second test asset on `elementsd` and open an asset channel
+   `cln-swap`↔`cln` for it:
+   ```bash
+   docker compose -f dev/docker-compose.yml exec elementsd \
+     elements-cli -rpcuser=ember -rpcpassword=embertest -rpcport=7041 issueasset 1000 0
+   # note the returned "asset" id, then from cln-swap:
+   docker compose -f dev/docker-compose.yml exec cln-swap \
+     lightning-cli assetchan-open <cln's-node-id> 1000 <asset-id>
+   ```
+4. Fill `PRICETIERS_PAIRS`/`ASSETCHAN_ASSETS` (on `cln-swap`) and
+   `SUPPORTED_ASSETS` (on `ember-server`) into `dev/.env` with that asset
+   id, and restart again.
+5. Drive an asset invoice end to end from the app (list assets, create an
+   asset invoice for the new one, pay it from the other node via the
+   swap), and confirm settlement on both ends with `lightning-cli
+   listpays`/`listinvoices`.
 
 `ember-server` itself is **not** in this file - run it on the host instead:
 
@@ -79,13 +116,14 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `DISABLE_MTLS` | no | `false` | Development only: skip mTLS to node pods. Startup fails if set with `ENVIRONMENT=production`. |
 | `DATABASE_URL` | yes | - | Postgres connection string for the node registry. |
 | `K8S_NAMESPACE` | no | `ember-nodes` | Kubernetes namespace ember-server manages nodes in. |
-| `CLN_IMAGE` | no | `ember/cln:master-e3d2377` | Image tag used for each node's StatefulSet. |
+| `CLN_IMAGE` | no | `ember/cln:liquid-evm-swap-0d9d4c4` | Image tag used for each node's StatefulSet. |
 | `BITCOIND_SECRET_NAME` | no | `bitcoind-credentials` | Name of the k8s Secret holding the chain backend's RPC credentials (named "bitcoind" for historical reasons; points at elementsd now). |
 | `LIGHTNING_NETWORK` | no | `liquid-regtest` | Network CLN nodes are configured for. |
 | `NODE_STORAGE_SIZE` | no | `1Gi` | PVC size requested for each node's StatefulSet. |
 | `NODE_STORAGE_CLASS` | no | cluster default | StorageClass for each node's PVC. |
 | `IDLE_REAP_INTERVAL_SECS` | no | `60` | How often the idle reaper checks for idle nodes. The idle timeout itself is a live DB setting - see `ember-cli set-idle-timeout`. |
 | `NODE_WAKE_TIMEOUT_SECS` | no | `30` | How long to wait for a woken node's pod to become ready before failing the triggering call. |
+| `SUPPORTED_ASSETS` | no | (none) | Comma-separated `id:symbol:name` entries `ListAssets` offers. The swap service's own node_id/addr (connect-by-default) is a live DB setting now, not an env var - see `ember-cli set-swap-service` in "Testing cross-asset payments locally" above. |
 | `LISTEN_ADDR` | no | `0.0.0.0:50051` | Address the gRPC service listens on. |
 | `METRICS_ADDR` | no | `0.0.0.0:9090` | Address the Prometheus metrics endpoint listens on. |
 | `RUST_LOG` | no | (off) | Log level/filter for `tracing_subscriber`. |
@@ -114,7 +152,7 @@ K8S_NAMESPACE=ember-nodes
 
 # Image tag the scheduler uses when creating each node's StatefulSet. Built from
 # a pinned commit of a CLN fork that adds Liquid support - see infra/images/cln/Dockerfile.
-CLN_IMAGE=ember/cln:master-e3d2377
+CLN_IMAGE=ember/cln:liquid-evm-swap-0d9d4c4
 
 # Name of the k8s Secret holding the chain backend's RPC credentials, mounted into
 # every node pod. Named "bitcoind" for historical reasons - CLN's own bcli plugin
@@ -148,4 +186,22 @@ METRICS_ADDR=0.0.0.0:9090
 
 # Log level/filter for tracing_subscriber.
 RUST_LOG=info
+
+# --- Cross-asset payments (see "Testing cross-asset payments locally" above) ---
+
+# The swap service's own node_id/addr is a live DB setting now, not an
+# env var - fill in after first starting cln-swap, via `lightning-cli
+# getinfo`'s `id`, then:
+#   ember-cli set-swap-service --database-url "$DATABASE_URL" \
+#     --node-id <id> --addr cln-swap:9735
+# Leave it unset (the default) to turn the whole feature off.
+
+# Assets ListAssets offers, comma-separated id:symbol:name.
+# SUPPORTED_ASSETS=lbtc:L-BTC:Liquid Bitcoin
+
+# Consumed by dev/docker-compose.yml's own variable substitution, not read
+# by ember-server itself.
+# ASSETSWAP_PROVIDER_NODEID=
+# PRICETIERS_PAIRS=
+# ASSETCHAN_ASSETS=
 ```
