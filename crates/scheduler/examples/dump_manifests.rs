@@ -18,6 +18,7 @@ fn main() {
             server_key_pem: b"server-key".to_vec(),
         },
         hsm_secret: b"hsm-secret".to_vec(),
+        assetswap_provider: None,
     };
 
     println!(

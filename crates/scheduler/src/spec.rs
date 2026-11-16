@@ -21,4 +21,10 @@ pub struct NodeDeploymentSpec {
     /// node's wallet keys come from the registered/recovered mnemonic
     /// rather than a freshly auto-generated one.
     pub hsm_secret: Vec<u8>,
+    /// The swap-service node's own node_id, templated into this node's
+    /// `ASSETSWAP_PROVIDER` env var (`manifests.rs`) so its
+    /// assetswap-plugin trusts it for cross-asset swaps. `None` when
+    /// `Config::swap_service_node_id` isn't set — the plugin just doesn't
+    /// load on this node at all (see `infra/images/cln/entrypoint.sh`).
+    pub assetswap_provider: Option<String>,
 }

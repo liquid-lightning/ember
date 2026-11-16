@@ -144,28 +144,37 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
         ..Default::default()
     };
 
+    let mut container_env = vec![
+        EnvVar {
+            name: "LIGHTNINGD_NETWORK".to_string(),
+            value: Some(spec.network.clone()),
+            ..Default::default()
+        },
+        bitcoind_env_var(
+            "BITCOIN_RPCCONNECT",
+            "rpcconnect",
+            &spec.bitcoind_secret_name,
+        ),
+        bitcoind_env_var("BITCOIN_RPCPORT", "rpcport", &spec.bitcoind_secret_name),
+        bitcoind_env_var("BITCOIN_RPCUSER", "rpcuser", &spec.bitcoind_secret_name),
+        bitcoind_env_var(
+            "BITCOIN_RPCPASSWORD",
+            "rpcpassword",
+            &spec.bitcoind_secret_name,
+        ),
+    ];
+    if let Some(provider) = &spec.assetswap_provider {
+        container_env.push(EnvVar {
+            name: "ASSETSWAP_PROVIDER".to_string(),
+            value: Some(provider.clone()),
+            ..Default::default()
+        });
+    }
+
     let main_container = Container {
         name: "lightningd".to_string(),
         image: Some(spec.image.clone()),
-        env: Some(vec![
-            EnvVar {
-                name: "LIGHTNINGD_NETWORK".to_string(),
-                value: Some(spec.network.clone()),
-                ..Default::default()
-            },
-            bitcoind_env_var(
-                "BITCOIN_RPCCONNECT",
-                "rpcconnect",
-                &spec.bitcoind_secret_name,
-            ),
-            bitcoind_env_var("BITCOIN_RPCPORT", "rpcport", &spec.bitcoind_secret_name),
-            bitcoind_env_var("BITCOIN_RPCUSER", "rpcuser", &spec.bitcoind_secret_name),
-            bitcoind_env_var(
-                "BITCOIN_RPCPASSWORD",
-                "rpcpassword",
-                &spec.bitcoind_secret_name,
-            ),
-        ]),
+        env: Some(container_env),
         ports: Some(vec![
             ContainerPort {
                 name: Some("p2p".to_string()),

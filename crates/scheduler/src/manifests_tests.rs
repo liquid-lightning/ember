@@ -17,6 +17,7 @@ fn test_spec() -> NodeDeploymentSpec {
             server_key_pem: b"server-key".to_vec(),
         },
         hsm_secret: b"hsm-secret".to_vec(),
+        assetswap_provider: None,
     }
 }
 
@@ -99,6 +100,28 @@ fn stateful_set_wires_bitcoind_env_from_the_shared_secret() {
 
     assert_eq!(secret_ref.name, "bitcoind-credentials");
     assert_eq!(secret_ref.key, "rpcuser");
+}
+
+#[test]
+fn assetswap_provider_env_var_omitted_when_not_configured() {
+    let sts = build_stateful_set(&test_spec());
+    let pod_spec = sts.spec.unwrap().template.spec.unwrap();
+    let env = pod_spec.containers[0].env.as_ref().unwrap();
+    assert!(!env.iter().any(|e| e.name == "ASSETSWAP_PROVIDER"));
+}
+
+#[test]
+fn assetswap_provider_env_var_set_when_configured() {
+    let mut spec = test_spec();
+    spec.assetswap_provider = Some("02abc...".to_string());
+    let sts = build_stateful_set(&spec);
+    let pod_spec = sts.spec.unwrap().template.spec.unwrap();
+    let env = pod_spec.containers[0].env.as_ref().unwrap();
+    let provider = env
+        .iter()
+        .find(|e| e.name == "ASSETSWAP_PROVIDER")
+        .expect("ASSETSWAP_PROVIDER env var must be set");
+    assert_eq!(provider.value.as_deref(), Some("02abc..."));
 }
 
 #[test]
