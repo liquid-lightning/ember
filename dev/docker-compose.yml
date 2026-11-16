@@ -42,6 +42,7 @@ services:
       context: ../infra/k8s/elementsd
     command:
       - -chain=liquid-regtest
+      - -datadir=/data
       - -server=1
       - -rpcbind=0.0.0.0
       - -rpcallowip=0.0.0.0/0
@@ -60,6 +61,8 @@ services:
     ports:
       - "27040:7040"
       - "27041:7041"
+    volumes:
+      - elementsd-data:/data
 
   cln:
     build:
@@ -97,5 +100,6 @@ services:
 
 volumes:
   postgres-data:
+  elementsd-data:
   cln-data:
   cln-swap-data:

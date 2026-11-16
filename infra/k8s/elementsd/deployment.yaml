@@ -34,6 +34,12 @@ spec:
       labels:
         app.kubernetes.io/name: elementsd
     spec:
+      # Default (30s) can be too short to flush a large dbcache to the
+      # chainstate DB on SIGTERM; an unfinished flush means the next start
+      # has to replay blocks from disk to rebuild the UTXO set (seen as
+      # IBD-like UpdateTip catch-up in the logs, though it's purely local
+      # replay, not re-downloading from the network).
+      terminationGracePeriodSeconds: 120
       containers:
         - name: elementsd
           image: ember/elementsd:latest
