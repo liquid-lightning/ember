@@ -29,6 +29,10 @@ spec:
           ports:
             - name: grpc
               containerPort: 50051
+            # Plain-HTTP, cluster-internal read-only data node pods' own
+            # plugins poll (price pairs) - see ember-server-internal below.
+            - name: internal
+              containerPort: 8080
           env:
             # See dev/README.md for what each of these does.
             - name: ENVIRONMENT
@@ -36,7 +40,7 @@ spec:
             - name: K8S_NAMESPACE
               value: ember-nodes
             - name: CLN_IMAGE
-              value: ember/cln:liquid-evm-swap-724c9f5
+              value: ember/cln:liquid-evm-swap-46d1575
             - name: LIGHTNING_NETWORK
               value: liquid-regtest
             - name: RUST_LOG
@@ -51,13 +55,23 @@ spec:
             #     --node-id <cln-swap's node id> \
             #     --addr cln-swap.ember-nodes.svc.cluster.local:9735
             # Leave it unset (the default) to turn the whole feature off.
+            #
+            # SUPPORTED_ASSETS also decides which issued assets every node
+            # ember provisions loads assetchan.py for (ASSETCHAN_ASSETS -
+            # needed to create asset invoices and to route swaps correctly),
+            # so list every issued asset id here (64 hex chars; non-issued
+            # ids like "lbtc" are offered by ListAssets but skipped there).
+            # Price pairs are DB-managed (`ember-cli set-price-pair`), polled
+            # by each node's pricetiers-plugin from ember-server-internal.
             # - name: SUPPORTED_ASSETS
-            #   value: "lbtc:L-BTC:Liquid Bitcoin"
+            #   value: "lbtc:L-BTC:Liquid Bitcoin,<asset id>:TKN:Some token"
             # Hostnames the public listener's own mTLS certificate covers -
             # see the root README's "Auth" section. Edit to whatever DNS
             # name callers actually dial before deploying for real.
+            # 10.0.2.2 is the Android emulator's alias for the host - what
+            # light-app's debug build dials (BuildConfig.EMBER_ADDR).
             - name: LISTENER_SANS
-              value: localhost
+              value: localhost,10.0.2.2
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -76,3 +90,20 @@ spec:
     - name: grpc
       port: 50051
       targetPort: 50051
+---
+# Cluster-internal only (ClusterIP), never the public gRPC Service above:
+# plain HTTP, no mTLS, read-only data for node pods' plugins. Each node's
+# PRICETIERS_EMBER_URL points here (ember-server's INTERNAL_URL default).
+apiVersion: v1
+kind: Service
+metadata:
+  name: ember-server-internal
+  namespace: ember-nodes
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ember-server
+  ports:
+    - name: internal
+      port: 8080
+      targetPort: 8080

@@ -11,7 +11,7 @@
 #
 # One shared image for every role (ordinary per-user nodes AND the swap-service
 # node, infra/k8s/cln-swap/) -- which plugins actually load is runtime config
-# (entrypoint.sh's ASSETSWAP_PROVIDER/PRICETIERS_PAIRS/ASSETCHAN_ASSETS), not a
+# (entrypoint.sh's ASSETSWAP_MODE/ASSETSWAP_PROVIDER/PRICETIERS_EMBER_URL/ASSETCHAN_ASSETS), not a
 # build-time choice. This branch's own design doc (contrib/assetchan/DESIGN.md)
 # deliberately keeps the core C delta for asset channels minimal (one feature bit
 # plus two wire TLVs, confirmed wired into common/features.h, openingd/openingd.c,
@@ -35,7 +35,7 @@
 # full clone+submodules+build of lightningd plus both Rust plugins from this exact
 # pinned commit).
 
-ARG LIGHTNING_FORK_COMMIT=724c9f535158755de92225316bcecee88715aad8
+ARG LIGHTNING_FORK_COMMIT=46d1575679fe47c770a6e560d6cc121ddbeea248
 ARG ELEMENTS_VERSION=23.3.4
 
 # --- elements-cli: the fork's bcli plugin invokes this (not bitcoin-cli) once

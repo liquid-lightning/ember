@@ -2,3 +2,5 @@ target
 .git
 .idea
 .env
+tests/e2e/target
+tests/e2e/.state

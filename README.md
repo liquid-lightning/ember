@@ -105,7 +105,7 @@ tag. This builds CLN from source from a pinned fork commit (see the Dockerfile's
 header comment) and takes several minutes, not seconds:
 
 ```bash
-docker build -t ember/cln:liquid-evm-swap-724c9f5 infra/images/cln
+docker build -t ember/cln:liquid-evm-swap-46d1575 infra/images/cln
 ```
 
 Tag it to match whatever `CLN_IMAGE`/`infra/k8s/ember/deployment.yaml`'s
@@ -148,11 +148,11 @@ docker run -d --name ember-postgres-test -p 5433:5432 \
 EMBER_TEST_DATABASE_URL="postgres://ember:embertest@localhost:5433/ember" cargo test --package domain
 ```
 
-`tests/integration.sh` spins up a disposable local registry + regtest `elementsd` +
-Postgres, builds and pushes the CLN image, and drives `RegisterNode` → wait for
-`Running` → `Getinfo` through the proxy → `DeleteNode` → confirm cleanup against
-whatever cluster your current `kubectl` context points at. Point it at a throwaway
-cluster, not a shared one.
+End-to-end tests (`task e2e`) launch a full deployment - ember-server, the swap
+node, elementsd, Postgres - in an `ember-e2e` namespace of your local cluster and
+drive the whole user journey through `ember-client`: onboarding, channels, Lightning
+payments, asset payments and cross-asset swaps, and live price changes. See
+[`tests/e2e/README.md`](tests/e2e/README.md).
 
 ## Auth
 

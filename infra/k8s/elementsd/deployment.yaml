@@ -69,6 +69,17 @@ spec:
             - -rpcport=7041
             - -rpcbind=0.0.0.0
             - -rpcallowip=0.0.0.0/0
+            # liquid-regtest, like real Liquid, has zero block-mining
+            # subsidy - generatetoaddress mines blocks fine, but every
+            # coinbase output is worth 0, so mining alone never funds
+            # anyone. This mints the chain's entire supply at genesis
+            # into a single bare anyone-can-spend (OP_TRUE) output
+            # instead - same technique dev/fund-swap.sh already uses for
+            # the local dev stack's own elementsd. 21,000,000, same unit
+            # scale as real L-BTC's 8 decimals. Only takes effect at
+            # genesis - changing this on an already-initialized data
+            # directory does nothing; wipe the PVC to pick up a change.
+            - -initialfreecoins=2100000000000000
             # $(VAR) here is Kubernetes' own command/args substitution from
             # this container's env below, not a shell expansion -- there's
             # no shell in this command form.

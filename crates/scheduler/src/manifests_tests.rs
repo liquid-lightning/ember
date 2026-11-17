@@ -18,6 +18,8 @@ fn test_spec() -> NodeDeploymentSpec {
         },
         hsm_secret: b"hsm-secret".to_vec(),
         assetswap_provider: None,
+        assetchan_assets: vec![],
+        pricetiers_ember_url: None,
     }
 }
 
@@ -122,6 +124,40 @@ fn assetswap_provider_env_var_set_when_configured() {
         .find(|e| e.name == "ASSETSWAP_PROVIDER")
         .expect("ASSETSWAP_PROVIDER env var must be set");
     assert_eq!(provider.value.as_deref(), Some("02abc..."));
+}
+
+fn env_value(spec: &NodeDeploymentSpec, name: &str) -> Option<String> {
+    let sts = build_stateful_set(spec);
+    let pod_spec = sts.spec.unwrap().template.spec.unwrap();
+    pod_spec.containers[0]
+        .env
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|e| e.name == name)
+        .and_then(|e| e.value.clone())
+}
+
+#[test]
+fn assetchan_and_pricetiers_env_vars_omitted_when_not_configured() {
+    let spec = test_spec();
+    assert_eq!(env_value(&spec, "ASSETCHAN_ASSETS"), None);
+    assert_eq!(env_value(&spec, "PRICETIERS_EMBER_URL"), None);
+}
+
+#[test]
+fn assetchan_and_pricetiers_env_vars_set_when_configured() {
+    let mut spec = test_spec();
+    spec.assetchan_assets = vec!["aa".repeat(32), "bb".repeat(32)];
+    spec.pricetiers_ember_url = Some("http://ember-server-internal:8080".to_string());
+    assert_eq!(
+        env_value(&spec, "ASSETCHAN_ASSETS"),
+        Some(format!("{},{}", "aa".repeat(32), "bb".repeat(32)))
+    );
+    assert_eq!(
+        env_value(&spec, "PRICETIERS_EMBER_URL").as_deref(),
+        Some("http://ember-server-internal:8080")
+    );
 }
 
 #[test]

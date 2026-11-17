@@ -6,8 +6,10 @@ set -euo pipefail
 : "${BITCOIN_RPCUSER:?BITCOIN_RPCUSER is required}"
 : "${BITCOIN_RPCPASSWORD:?BITCOIN_RPCPASSWORD is required}"
 : "${CLN_GRPC_PORT:=9736}"
+: "${CLN_P2P_PORT:=9735}"
 : "${ASSETSWAP_MODE:=client}"
 : "${ASSETSWAP_PROVIDER:=}"
+: "${PRICETIERS_EMBER_URL:=}"
 : "${PRICETIERS_PAIRS:=}"
 : "${ASSETCHAN_ASSETS:=}"
 : "${ASSETCHAN_ELEMENTS_WALLET:=}"
@@ -17,7 +19,11 @@ PLUGIN_DIR=/usr/local/libexec/c-lightning/plugins
 # Written to a 0600 tmpfile instead of passed as CLI args so the
 # bitcoind RPC password doesn't show up in `docker inspect`/`ps`.
 conf_file="$(mktemp)"
+# bind-addr pinned explicitly: lightningd's own default p2p port depends on
+# the network (20735 on liquid-regtest, not 9735), which silently broke the
+# p2p Service ports and the swap-service address (host:9735) everywhere.
 cat > "${conf_file}" <<EOF
+bind-addr=0.0.0.0:${CLN_P2P_PORT}
 grpc-host=0.0.0.0
 grpc-port=${CLN_GRPC_PORT}
 bitcoin-rpcconnect=${BITCOIN_RPCCONNECT}
@@ -59,10 +65,17 @@ if [ -n "${ASSETSWAP_PROVIDER}" ]; then
     echo "assetswap-provider=${ASSETSWAP_PROVIDER}" >> "${conf_file}"
 fi
 
-# cln-swap only: the live, authoritative pricing pricetiers-plugin answers
-# with during htlc_accepted. Comma-separated
-# from_asset:to_asset:rate_ppm:fee_base_msat entries (pricetiers-plugin's
-# own --pricetiers-pair= format; see plugins/pricetiers-plugin/src/main.rs).
+# Every node: where pricetiers-plugin polls price pairs from - ember-server's
+# internal endpoint (ember is the source of truth; `ember-cli
+# set-price-pair`). Same table on payer and provider, so a payer's own
+# local estimate matches what the provider accepts live in htlc_accepted.
+if [ -n "${PRICETIERS_EMBER_URL}" ]; then
+    echo "pricetiers-ember-url=${PRICETIERS_EMBER_URL}" >> "${conf_file}"
+fi
+
+# Static fallback, only used when PRICETIERS_EMBER_URL is unset (the plugin
+# ignores it otherwise). Comma-separated from_asset:to_asset:rate_ppm:
+# fee_base_msat entries (pricetiers-plugin's own --pricetiers-pair= format).
 if [ -n "${PRICETIERS_PAIRS}" ]; then
     old_ifs="${IFS}"
     IFS=','
@@ -72,13 +85,15 @@ if [ -n "${PRICETIERS_PAIRS}" ]; then
     IFS="${old_ifs}"
 fi
 
-# cln-swap only: the plugin that actually opens/holds/issues asset
-# channels. Everyone else degrades gracefully without it (assetswap-plugin
-# only needs it to pay *in* an issued asset directly, which a plain payer
-# never does - see this image's Dockerfile). assetchan.py reuses this same
-# conf's bitcoin-rpc* creds for elementsd by default (assetchan.py's own
-# elements() falls back to them) - assetchan-elements-wallet is only
-# needed if the asset lives in a non-default elementsd wallet.
+# Every node, not just cln-swap: assetchan.py opens/holds asset channels,
+# but it's also what lets a payee create an asset invoice
+# (`assetchan-invoice`) and what lets a payer's assetswap-plugin keep a
+# leg-1 route out of other assets' channels (`assetchan-listchannels`) -
+# without it a swap payment can be routed into a foreign-asset channel and
+# refused. It disables itself entirely when no assetchan-asset is set.
+# assetchan.py reuses this conf's bitcoin-rpc* creds for elementsd;
+# assetchan-elements-wallet is only needed on a node that funds asset
+# channels itself (it names the elementsd wallet holding the asset).
 if [ -n "${ASSETCHAN_ASSETS}" ]; then
     {
         echo "important-plugin=${PLUGIN_DIR}/assetchan.py"

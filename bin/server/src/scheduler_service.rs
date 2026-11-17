@@ -29,6 +29,12 @@ use crate::config::Config;
 /// long enough to cover a slow mobile round trip through CSR generation.
 const CHALLENGE_TTL: Duration = Duration::from_secs(300);
 
+/// connect_to_swap_service retries: 2s, 4s, 8s, 15s, 15s... - about 1.5
+/// minutes in all, enough to cover lightningd finishing its own startup.
+const SWAP_CONNECT_ATTEMPTS: u32 = 8;
+const SWAP_CONNECT_FIRST_RETRY: Duration = Duration::from_secs(2);
+const SWAP_CONNECT_MAX_RETRY: Duration = Duration::from_secs(15);
+
 struct PendingChallenge {
     challenge: Vec<u8>,
     issued_at: Instant,
@@ -98,21 +104,37 @@ impl SchedulerService {
                 tracing::warn!(addr, "swap service addr port must be numeric");
                 return;
             };
-            let result = async {
-                let channel = channels.get_or_connect(&grpc_addr).await?;
-                let mut client = NodeClient::new(channel);
-                client
-                    .connect_peer(ConnectRequest {
-                        id: node_id,
-                        host: Some(host.to_string()),
-                        port: Some(port),
-                    })
-                    .await?;
-                Ok::<(), Status>(())
-            }
-            .await;
-            if let Err(e) = result {
-                tracing::warn!(error = %e, grpc_addr, "connecting new node to swap service");
+            // Retried: "Running" means the pod's gRPC port is up, but
+            // lightningd can still be finishing startup (or the swap node
+            // briefly unreachable), and a single failed attempt would leave
+            // the node unconnected until its next wake.
+            let mut delay = SWAP_CONNECT_FIRST_RETRY;
+            for attempt in 1..=SWAP_CONNECT_ATTEMPTS {
+                let result = async {
+                    let channel = channels.get_or_connect(&grpc_addr).await?;
+                    let mut client = NodeClient::new(channel);
+                    client
+                        .connect_peer(ConnectRequest {
+                            id: node_id.clone(),
+                            host: Some(host.to_string()),
+                            port: Some(port),
+                        })
+                        .await?;
+                    Ok::<(), Status>(())
+                }
+                .await;
+                match result {
+                    Ok(()) => return,
+                    Err(e) if attempt < SWAP_CONNECT_ATTEMPTS => {
+                        tracing::debug!(error = %e, grpc_addr, attempt, "swap service connect failed, retrying");
+                        channels.evict(&grpc_addr);
+                        tokio::time::sleep(delay).await;
+                        delay = (delay * 2).min(SWAP_CONNECT_MAX_RETRY);
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, grpc_addr, "connecting new node to swap service");
+                    }
+                }
             }
         });
     }
@@ -223,6 +245,8 @@ impl SchedulerService {
             },
             hsm_secret: domain::mnemonic::hsm_secret_file(mnemonic),
             assetswap_provider: swap_service_node_id,
+            assetchan_assets: self.config.issued_asset_ids(),
+            pricetiers_ember_url: Some(self.config.internal_url.clone()),
         };
 
         self.k8s.create_node(&spec).await.map_err(internal)?;

@@ -181,6 +181,20 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
             ..Default::default()
         });
     }
+    if !spec.assetchan_assets.is_empty() {
+        container_env.push(EnvVar {
+            name: "ASSETCHAN_ASSETS".to_string(),
+            value: Some(spec.assetchan_assets.join(",")),
+            ..Default::default()
+        });
+    }
+    if let Some(url) = &spec.pricetiers_ember_url {
+        container_env.push(EnvVar {
+            name: "PRICETIERS_EMBER_URL".to_string(),
+            value: Some(url.clone()),
+            ..Default::default()
+        });
+    }
 
     let main_container = Container {
         name: "lightningd".to_string(),

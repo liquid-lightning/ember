@@ -31,6 +31,16 @@ pub struct NodeRecord {
     pub last_active_at: OffsetDateTime,
 }
 
+/// One quotable pair every node's pricetiers-plugin serves (see migration
+/// 0007). Same shape as the plugin's own `pricetiers-pair` option.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow, serde::Serialize)]
+pub struct PricePair {
+    pub from_asset: String,
+    pub to_asset: String,
+    pub rate_ppm: i64,
+    pub fee_base_msat: i64,
+}
+
 pub struct NewNode<'a> {
     pub id: Uuid,
     pub user_id: &'a str,
@@ -280,6 +290,41 @@ impl Registry {
         Ok(())
     }
 
+    pub async fn list_price_pairs(&self) -> Result<Vec<PricePair>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT from_asset, to_asset, rate_ppm, fee_base_msat FROM price_pairs ORDER BY to_asset",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// What `ember-cli set-price-pair` calls. Replaces any existing pair for
+    /// the same `to_asset`.
+    pub async fn set_price_pair(&self, pair: &PricePair) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO price_pairs (to_asset, from_asset, rate_ppm, fee_base_msat)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (to_asset) DO UPDATE
+             SET from_asset = $2, rate_ppm = $3, fee_base_msat = $4",
+        )
+        .bind(&pair.to_asset)
+        .bind(&pair.from_asset)
+        .bind(pair.rate_ppm)
+        .bind(pair.fee_base_msat)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// What `ember-cli delete-price-pair` calls. Returns whether a pair existed.
+    pub async fn delete_price_pair(&self, to_asset: &str) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query("DELETE FROM price_pairs WHERE to_asset = $1")
+            .bind(to_asset)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
     /// Total nodes currently provisioned, any phase - what `max_nodes` caps.
     pub async fn count_nodes(&self) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar("SELECT COUNT(*) FROM nodes")
@@ -464,6 +509,40 @@ mod tests {
         // Restore the documented default so other tests/manual runs against
         // this same database aren't left with a surprising value.
         registry.set_idle_timeout(900).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn price_pairs_set_replaces_by_to_asset_and_delete_removes() {
+        let Some(database_url) = test_database_url() else {
+            eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
+            return;
+        };
+        let registry = Registry::connect(&database_url).await.unwrap();
+        registry.migrate().await.unwrap();
+
+        let to_asset = format!("test-asset-{}", Uuid::new_v4());
+        let mut pair = PricePair {
+            from_asset: "lbtc".into(),
+            to_asset: to_asset.clone(),
+            rate_ppm: 1_000_000,
+            fee_base_msat: 0,
+        };
+        registry.set_price_pair(&pair).await.unwrap();
+        pair.rate_ppm = 2_000_000;
+        pair.fee_base_msat = 500;
+        registry.set_price_pair(&pair).await.unwrap();
+
+        let ours: Vec<_> = registry
+            .list_price_pairs()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.to_asset == to_asset)
+            .collect();
+        assert_eq!(ours, vec![pair]);
+
+        assert!(registry.delete_price_pair(&to_asset).await.unwrap());
+        assert!(!registry.delete_price_pair(&to_asset).await.unwrap());
     }
 
     #[tokio::test]

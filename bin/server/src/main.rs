@@ -3,6 +3,7 @@ mod auth;
 mod channel_cache;
 mod config;
 mod idle_reaper;
+mod internal_http;
 mod node_proxy;
 mod node_resolver;
 mod scheduler_service;
@@ -91,6 +92,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let assets_service =
         assets_service::AssetsService::new(resolver, config.clone(), registry.clone());
 
+    let internal_addr = config.internal_addr.clone();
+    let internal_registry = registry.clone();
+    tokio::spawn(async move {
+        if let Err(e) = internal_http::serve(internal_addr, internal_registry).await {
+            tracing::error!(error = %e, "internal HTTP listener stopped");
+        }
+    });
+
     tokio::spawn(idle_reaper::run(
         registry.clone(),
         k8s.clone(),
@@ -104,6 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         addr = %config.listen_addr,
         metrics_addr = %config.metrics_addr,
+        internal_addr = %config.internal_addr,
         environment = ?config.environment,
         "ember-server starting"
     );

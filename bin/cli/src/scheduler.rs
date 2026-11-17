@@ -63,6 +63,56 @@ pub async fn set_swap_service(
     Ok(())
 }
 
+pub async fn set_price_pair(
+    database_url: &str,
+    from_asset: &str,
+    to_asset: &str,
+    rate_ppm: u32,
+    fee_base_msat: u32,
+) -> Result<(), CliError> {
+    let registry = domain::registry::Registry::connect(database_url).await?;
+    registry.migrate().await?;
+    if rate_ppm == 0 {
+        return Err("--rate-ppm must be greater than 0".into());
+    }
+    let pair = domain::registry::PricePair {
+        from_asset: from_asset.to_string(),
+        to_asset: to_asset.to_string(),
+        rate_ppm: rate_ppm.into(),
+        fee_base_msat: fee_base_msat.into(),
+    };
+    registry.set_price_pair(&pair).await?;
+    println!("price pair set: {from_asset} -> {to_asset} at {rate_ppm} ppm + {fee_base_msat} msat");
+    Ok(())
+}
+
+pub async fn delete_price_pair(database_url: &str, to_asset: &str) -> Result<(), CliError> {
+    let registry = domain::registry::Registry::connect(database_url).await?;
+    registry.migrate().await?;
+    if registry.delete_price_pair(to_asset).await? {
+        println!("price pair for {to_asset} deleted");
+    } else {
+        println!("no price pair for {to_asset}");
+    }
+    Ok(())
+}
+
+pub async fn list_price_pairs(database_url: &str) -> Result<(), CliError> {
+    let registry = domain::registry::Registry::connect(database_url).await?;
+    registry.migrate().await?;
+    let pairs = registry.list_price_pairs().await?;
+    if pairs.is_empty() {
+        println!("no price pairs configured");
+    }
+    for p in pairs {
+        println!(
+            "{} -> {}  rate_ppm={} fee_base_msat={}",
+            p.from_asset, p.to_asset, p.rate_ppm, p.fee_base_msat
+        );
+    }
+    Ok(())
+}
+
 pub async fn get_challenge(channel: Channel) -> Result<(), CliError> {
     let mut client = SchedulerClient::new(channel);
     // No real node_id to hand in from this CLI (see the note on

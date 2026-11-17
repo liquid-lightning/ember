@@ -1,0 +1,21 @@
+[package]
+name = "ember-e2e"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "End-to-end tests: a live ember deployment (tests/e2e/infra/up.sh) driven through ember-client, the same client the app uses."
+
+# Standalone on purpose, not a member of ember's own workspace: it needs a
+# live cluster plus the sibling ember-client checkout, neither of which
+# `task ci` (cargo test --workspace) should depend on. Run it via
+# `task e2e` instead.
+[workspace]
+
+[dependencies]
+ember-client = { path = "../../../ember-client" }
+anyhow = "1"
+bip39 = { version = "2", features = ["rand"] }
+hex = "0.4"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process"] }

@@ -19,6 +19,8 @@ fn main() {
         },
         hsm_secret: b"hsm-secret".to_vec(),
         assetswap_provider: None,
+        assetchan_assets: vec![],
+        pricetiers_ember_url: None,
     };
 
     println!(

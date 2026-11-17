@@ -53,6 +53,33 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         return scheduler::set_swap_service(database_url, node_id.clone(), addr.clone()).await;
     }
 
+    match &cli.command {
+        Command::SetPricePair {
+            database_url,
+            from_asset,
+            to_asset,
+            rate_ppm,
+            fee_base_msat,
+        } => {
+            return scheduler::set_price_pair(
+                database_url,
+                from_asset,
+                to_asset,
+                *rate_ppm,
+                *fee_base_msat,
+            )
+            .await;
+        }
+        Command::DeletePricePair {
+            database_url,
+            to_asset,
+        } => return scheduler::delete_price_pair(database_url, to_asset).await,
+        Command::ListPricePairs { database_url } => {
+            return scheduler::list_price_pairs(database_url).await;
+        }
+        _ => {}
+    }
+
     if cli.command.requires_user_id() && cli.user_id.is_none() {
         return Err("this command requires --user-id (or EMBER_CLI_USER_ID)".into());
     }
@@ -72,6 +99,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::GenAppCert { .. } => unreachable!("handled before connecting"),
         Command::SetIdleTimeout { .. } => unreachable!("handled before connecting"),
         Command::SetMaxNodes { .. } => unreachable!("handled before connecting"),
-        Command::SetSwapService { .. } => unreachable!("handled before connecting"),
+        Command::SetSwapService { .. }
+        | Command::SetPricePair { .. }
+        | Command::DeletePricePair { .. }
+        | Command::ListPricePairs { .. } => unreachable!("handled before connecting"),
     }
 }

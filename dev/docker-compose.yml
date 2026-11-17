@@ -89,6 +89,12 @@ services:
       # `lightning-cli getinfo`, paste it into dev/.env, restart. See
       # dev/README.md's "Testing cross-asset payments locally".
       ASSETSWAP_PROVIDER: ${ASSETSWAP_PROVIDER_NODEID:-}
+      # Every node, payer included, loads assetchan.py (asset invoices,
+      # and keeping a swap's leg-1 route out of other assets' channels)
+      # and polls price pairs from ember-server's internal endpoint - the
+      # host-process ember-server's INTERNAL_ADDR (dev/.env.example).
+      ASSETCHAN_ASSETS: ${ASSETCHAN_ASSETS:-}
+      PRICETIERS_EMBER_URL: ${PRICETIERS_EMBER_URL:-http://host.docker.internal:18080}
     ports:
       - "19735:9735"
       - "19736:9736"
@@ -112,9 +118,10 @@ services:
       ASSETSWAP_MODE: server
       # Blank until a second test asset actually exists on this chain
       # (elements-cli issueasset + assetchan-open) - see dev/README.md's
-      # "Testing cross-asset payments locally".
-      PRICETIERS_PAIRS: ${PRICETIERS_PAIRS:-}
+      # "Testing cross-asset payments locally". Price pairs come from
+      # ember (`ember-cli set-price-pair`), same as `cln` above.
       ASSETCHAN_ASSETS: ${ASSETCHAN_ASSETS:-}
+      PRICETIERS_EMBER_URL: ${PRICETIERS_EMBER_URL:-http://host.docker.internal:18080}
     ports:
       - "29735:9735"
       - "29736:9736"

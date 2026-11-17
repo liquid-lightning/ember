@@ -19,7 +19,11 @@
 # (`lightning-cli getinfo`'s `id`) - and ember-server's swap-service
 # setting (a live DB setting now, set via `ember-cli set-swap-service`,
 # not an env var) needs it too, for the connect-by-default step
-# (bin/server/src/scheduler_service.rs).
+# (bin/server/src/scheduler_service.rs). Use this Service's DNS name, never
+# the pod IP (it changes on every restart):
+#
+#   ember-cli set-swap-service --database-url <...> --node-id <id> \
+#     --addr cln-swap.ember-nodes.svc.cluster.local:9735
 #
 # Reuses the cluster's existing bitcoind-credentials secret (infra/README.md)
 # - this node talks to the same shared elementsd every other CLN pod does.
@@ -56,14 +60,14 @@ spec:
         - name: lightningd
           # Same image every per-user node runs (../../images/cln/) - the
           # plugins turned on below are what makes this node the provider.
-          image: ember/cln:liquid-evm-swap-724c9f5
+          image: ember/cln:liquid-evm-swap-46d1575
           # See infra/k8s/ember/deployment.yaml's identical comment: this
           # locally-built image is never pushed anywhere, so a plain
           # cluster must not try to re-pull it.
           imagePullPolicy: IfNotPresent
           env:
             - name: LIGHTNINGD_NETWORK
-              value: liquid-testnet
+              value: liquid-regtest
             - name: BITCOIN_RPCCONNECT
               valueFrom:
                 secretKeyRef:
@@ -91,16 +95,23 @@ spec:
             # to. See config::Mode's own doc comment in that plugin.
             - name: ASSETSWAP_MODE
               value: server
-            # The pairs this node will actually quote/settle swaps for -
-            # entrypoint.sh's own comment has the from:to:rate_ppm:fee
-            # format. Empty until a real second asset is issued.
-            - name: PRICETIERS_PAIRS
-              value: ""
+            # The pairs this node quotes/settles swaps for come from ember
+            # (`ember-cli set-price-pair`), polled from ember-server's
+            # internal endpoint - the same table every per-user node polls.
+            - name: PRICETIERS_EMBER_URL
+              value: "http://ember-server-internal.ember-nodes.svc.cluster.local:8080"
             # Which issued-asset channels this node is willing to hold -
             # also what turns the assetchan.py plugin on at all. Empty
             # until a real second asset is issued.
             - name: ASSETCHAN_ASSETS
-              value: ""
+              value: "22274d2adf47ef94eb91dd9c61d5e6715ff35407fd1ef7e322f7cfaa59d89d5a"
+            # assetchan.py funds/discovers asset UTXOs from elementsd's own
+            # wallet directly (ElementsRpc, not lightningd's own wallet/
+            # listfunds) - the default (unnamed) wallet doesn't exist on
+            # this cluster's elementsd (multiple named wallets loaded, none
+            # default), so this must name one explicitly.
+            - name: ASSETCHAN_ELEMENTS_WALLET
+              value: "faucet"
           ports:
             - name: p2p
               containerPort: 9735

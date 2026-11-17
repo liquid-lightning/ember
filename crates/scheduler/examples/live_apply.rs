@@ -22,6 +22,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         hsm_secret: vec![0u8; 32],
         assetswap_provider: None,
+        assetchan_assets: vec![],
+        pricetiers_ember_url: None,
     };
 
     let client = kube::Client::try_default().await?;

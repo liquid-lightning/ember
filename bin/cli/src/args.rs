@@ -111,6 +111,37 @@ pub enum Command {
         #[arg(long)]
         addr: Option<String>,
     },
+    /// Sets (or replaces) the quotable pair for `--to-asset`: how many msat
+    /// of `--from-asset` are required per 1_000_000 msat of `--to-asset`
+    /// (`--rate-ppm`), plus a flat `--fee-base-msat`. Every node's
+    /// pricetiers-plugin polls these from ember-server - no node restart
+    /// needed. Asset ids are opaque strings ("lbtc" for L-BTC). Talks to
+    /// the database directly, not to ember-server's gRPC endpoint.
+    SetPricePair {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long)]
+        from_asset: String,
+        #[arg(long)]
+        to_asset: String,
+        #[arg(long)]
+        rate_ppm: u32,
+        #[arg(long, default_value_t = 0)]
+        fee_base_msat: u32,
+    },
+    /// Removes the quotable pair for `--to-asset`. Talks to the database
+    /// directly.
+    DeletePricePair {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long)]
+        to_asset: String,
+    },
+    /// Lists every quotable pair. Talks to the database directly.
+    ListPricePairs {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+    },
 }
 
 impl Command {

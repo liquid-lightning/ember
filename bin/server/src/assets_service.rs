@@ -11,7 +11,7 @@ use base64::Engine as _;
 use proto::cln::assetswap::v1::asset_swap_client::AssetSwapClient;
 use proto::ember::assets::v1::assets_server::Assets;
 use proto::ember::assets::v1::{
-    Asset, AssetBalance, AssetInvoiceRequest, AssetInvoiceResponse, AssetQuoteTier,
+    Asset, AssetBalance, AssetInvoiceRequest, AssetInvoiceResponse, AssetPrice, AssetQuoteTier,
     GetAssetBalancesRequest, GetAssetBalancesResponse, GetSwapServiceRequest,
     GetSwapServiceResponse, ListAssetsRequest, ListAssetsResponse, PayAssetInvoiceRequest,
     PayAssetInvoiceResponse, QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse,
@@ -79,6 +79,10 @@ impl Assets for AssetsService {
         &self,
         _request: Request<ListAssetsRequest>,
     ) -> Result<Response<ListAssetsResponse>, Status> {
+        let pairs = self.registry.list_price_pairs().await.map_err(|e| {
+            tracing::error!(error = %e, "listing price pairs");
+            Status::internal("listing price pairs failed")
+        })?;
         let assets = self
             .config
             .supported_assets
@@ -87,6 +91,14 @@ impl Assets for AssetsService {
                 id: a.id.clone(),
                 symbol: a.symbol.clone(),
                 name: a.name.clone(),
+                price: pairs
+                    .iter()
+                    .find(|p| p.to_asset == a.id)
+                    .map(|p| AssetPrice {
+                        from_asset: p.from_asset.clone(),
+                        rate_ppm: p.rate_ppm as u64,
+                        fee_base_msat: p.fee_base_msat as u64,
+                    }),
             })
             .collect();
         Ok(Response::new(ListAssetsResponse { assets }))
@@ -159,8 +171,8 @@ impl Assets for AssetsService {
             .await?
             .into_inner();
         Ok(Response::new(PayAssetInvoiceResponse {
+            status: normalized_pay_status(&result.status, &result.payment_preimage),
             payment_preimage: result.payment_preimage,
-            status: result.status,
         }))
     }
 
@@ -197,5 +209,39 @@ impl Assets for AssetsService {
             .map_err(|e| Status::new(Code::Internal, e.to_string()))?
             .unzip();
         Ok(Response::new(GetSwapServiceResponse { node_id, addr }))
+    }
+}
+
+/// payassetinvoice answers in two shapes: a swap returns waitsendpay's
+/// result (with `status`), but a direct payment in the invoice's own asset
+/// returns xpay's, which has no `status` at all - xpay only returns on
+/// success. Clients key off `status == "complete"`, so a direct payment
+/// that went through must say so too.
+fn normalized_pay_status(status: &str, payment_preimage: &str) -> String {
+    if status.is_empty() && !payment_preimage.is_empty() {
+        "complete".to_string()
+    } else {
+        status.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalized_pay_status;
+
+    #[test]
+    fn direct_payment_with_preimage_is_complete() {
+        assert_eq!(normalized_pay_status("", "ab12"), "complete");
+    }
+
+    #[test]
+    fn swap_status_passes_through() {
+        assert_eq!(normalized_pay_status("complete", "ab12"), "complete");
+        assert_eq!(normalized_pay_status("pending", ""), "pending");
+    }
+
+    #[test]
+    fn no_status_and_no_preimage_stays_empty() {
+        assert_eq!(normalized_pay_status("", ""), "");
     }
 }

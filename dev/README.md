@@ -81,9 +81,15 @@ dev/fund-swap.sh 10   # sends 10 L-BTC to cln-swap; see the script's own
    docker compose -f dev/docker-compose.yml exec cln-swap \
      lightning-cli assetchan-open <cln's-node-id> 1000 <asset-id>
    ```
-4. Fill `PRICETIERS_PAIRS`/`ASSETCHAN_ASSETS` (on `cln-swap`) and
-   `SUPPORTED_ASSETS` (on `ember-server`) into `dev/.env` with that asset
-   id, and restart again.
+4. Fill `ASSETCHAN_ASSETS` (both `cln` and `cln-swap`) and
+   `SUPPORTED_ASSETS` (`ember-server`) into `dev/.env` with that asset id,
+   set the price pair in ember, and restart:
+   ```bash
+   ember-cli set-price-pair --database-url "$DATABASE_URL" \
+     --from-asset lbtc --to-asset <asset-id> --rate-ppm 1000000
+   ```
+   Every node's pricetiers-plugin polls this from `ember-server`'s
+   `INTERNAL_ADDR` - later price changes need no restart.
 5. Drive an asset invoice end to end from the app (list assets, create an
    asset invoice for the new one, pay it from the other node via the
    swap), and confirm settlement on both ends with `lightning-cli
@@ -116,7 +122,7 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `DISABLE_MTLS` | no | `false` | Development only: skip mTLS to node pods. Startup fails if set with `ENVIRONMENT=production`. |
 | `DATABASE_URL` | yes | - | Postgres connection string for the node registry. |
 | `K8S_NAMESPACE` | no | `ember-nodes` | Kubernetes namespace ember-server manages nodes in. |
-| `CLN_IMAGE` | no | `ember/cln:liquid-evm-swap-724c9f5` | Image tag used for each node's StatefulSet. |
+| `CLN_IMAGE` | no | `ember/cln:liquid-evm-swap-46d1575` | Image tag used for each node's StatefulSet. |
 | `BITCOIND_SECRET_NAME` | no | `bitcoind-credentials` | Name of the k8s Secret holding the chain backend's RPC credentials (named "bitcoind" for historical reasons; points at elementsd now). |
 | `LIGHTNING_NETWORK` | no | `liquid-regtest` | Network CLN nodes are configured for. |
 | `NODE_STORAGE_SIZE` | no | `1Gi` | PVC size requested for each node's StatefulSet. |
@@ -126,6 +132,8 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `SUPPORTED_ASSETS` | no | (none) | Comma-separated `id:symbol:name` entries `ListAssets` offers. The swap service's own node_id/addr (connect-by-default) is a live DB setting now, not an env var - see `ember-cli set-swap-service` in "Testing cross-asset payments locally" above. |
 | `LISTEN_ADDR` | no | `0.0.0.0:50051` | Address the gRPC service listens on. |
 | `METRICS_ADDR` | no | `0.0.0.0:9090` | Address the Prometheus metrics endpoint listens on. |
+| `INTERNAL_ADDR` | no | `0.0.0.0:8080` | Plain-HTTP, cluster-internal listener node plugins poll price pairs from (`GET /v1/price-pairs`). |
+| `INTERNAL_URL` | no | `http://ember-server-internal.<K8S_NAMESPACE>.svc.cluster.local:8080` | How node pods reach `INTERNAL_ADDR` - templated into each node's `PRICETIERS_EMBER_URL`. |
 | `RUST_LOG` | no | (off) | Log level/filter for `tracing_subscriber`. |
 
 ## `.env.example`
@@ -152,7 +160,7 @@ K8S_NAMESPACE=ember-nodes
 
 # Image tag the scheduler uses when creating each node's StatefulSet. Built from
 # a pinned commit of a CLN fork that adds Liquid support - see infra/images/cln/Dockerfile.
-CLN_IMAGE=ember/cln:liquid-evm-swap-724c9f5
+CLN_IMAGE=ember/cln:liquid-evm-swap-46d1575
 
 # Name of the k8s Secret holding the chain backend's RPC credentials, mounted into
 # every node pod. Named "bitcoind" for historical reasons - CLN's own bcli plugin
@@ -184,6 +192,10 @@ LISTEN_ADDR=0.0.0.0:50051
 # Address the Prometheus metrics endpoint listens on.
 METRICS_ADDR=0.0.0.0:9090
 
+# Internal listener node plugins poll price pairs from.
+INTERNAL_ADDR=0.0.0.0:18080
+INTERNAL_URL=http://host.docker.internal:18080
+
 # Log level/filter for tracing_subscriber.
 RUST_LOG=info
 
@@ -202,6 +214,6 @@ RUST_LOG=info
 # Consumed by dev/docker-compose.yml's own variable substitution, not read
 # by ember-server itself.
 # ASSETSWAP_PROVIDER_NODEID=
-# PRICETIERS_PAIRS=
 # ASSETCHAN_ASSETS=
+# PRICETIERS_EMBER_URL=http://host.docker.internal:18080
 ```

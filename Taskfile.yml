@@ -84,6 +84,45 @@ tasks:
       - task: cargo-build
       - task: test
 
+  # --- end-to-end tests -------------------------------------------------------
+  # Not part of `ci`: they need a local Kubernetes cluster (current kubectl
+  # context, e.g. Docker Desktop) and the sibling ember-client checkout. The
+  # infra lives in its own namespace (ember-e2e) and never touches others.
+  # See tests/e2e/README.md.
+
+  e2e:
+    desc: Launch the e2e infra, run the e2e tests, tear the infra down (KEEP=1 leaves it up).
+    cmds:
+      - task: e2e:up
+      - defer: { task: e2e:teardown }
+      - task: e2e:test
+
+  e2e:up:
+    desc: Launch the e2e infra (ember-server, swap node, elementsd, Postgres) in namespace ember-e2e.
+    cmds:
+      - ./tests/e2e/infra/up.sh
+
+  e2e:test:
+    desc: Run the e2e tests against infra already started with e2e:up.
+    dir: tests/e2e
+    cmds:
+      - cargo test -- --nocapture --test-threads=1 {{.CLI_ARGS}}
+
+  e2e:down:
+    desc: Tear down the e2e infra (deletes the ember-e2e namespace).
+    cmds:
+      - ./tests/e2e/infra/down.sh
+
+  e2e:teardown:
+    internal: true
+    cmds:
+      - |
+        if [ "${KEEP:-}" = "1" ]; then
+          echo "KEEP=1: leaving the e2e infra up - 'task e2e:test' to rerun, 'task e2e:down' when done"
+        else
+          ./tests/e2e/infra/down.sh
+        fi
+
   # --- internal helpers -----------------------------------------------------
 
   # {{.COMPOSE}}'s own --env-file dev/.env (above) needs that file to

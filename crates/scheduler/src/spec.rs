@@ -27,4 +27,13 @@ pub struct NodeDeploymentSpec {
     /// `Config::swap_service_node_id` isn't set — the plugin just doesn't
     /// load on this node at all (see `infra/images/cln/entrypoint.sh`).
     pub assetswap_provider: Option<String>,
+    /// Issued Liquid asset ids this node's assetchan.py is turned on for
+    /// (`ASSETCHAN_ASSETS`). Every node needs it, not just the swap
+    /// provider: it's what creates an asset invoice (`assetchan-invoice`)
+    /// and what lets a payer keep its route out of other assets' channels
+    /// (`assetchan-listchannels`). Empty means assetchan.py isn't loaded.
+    pub assetchan_assets: Vec<String>,
+    /// Where this node's pricetiers-plugin polls price pairs from
+    /// (`PRICETIERS_EMBER_URL`) - ember-server's internal HTTP endpoint.
+    pub pricetiers_ember_url: Option<String>,
 }

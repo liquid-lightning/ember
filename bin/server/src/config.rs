@@ -39,6 +39,13 @@ pub struct Config {
     pub storage_class: Option<String>,
     pub listen_addr: String,
     pub metrics_addr: String,
+    /// Plain-HTTP, cluster-internal listener (`internal_http.rs`) - read-only
+    /// data every node's plugins poll, currently just the price pairs.
+    /// Never exposed through the public LoadBalancer.
+    pub internal_addr: String,
+    /// How node pods reach `internal_addr`, templated into each node's
+    /// `PRICETIERS_EMBER_URL` (`manifests.rs`).
+    pub internal_url: String,
     /// Assets `ListAssets` offers — empty (the default) until
     /// `SUPPORTED_ASSETS` is actually set to something.
     pub supported_assets: Vec<SupportedAsset>,
@@ -58,6 +65,17 @@ pub struct Config {
 }
 
 impl Config {
+    /// The `SUPPORTED_ASSETS` ids that are issued Liquid assets (64 hex
+    /// chars), not a native coin like "lbtc" - what each node's
+    /// assetchan.py is turned on for, since it only takes issued asset ids.
+    pub fn issued_asset_ids(&self) -> Vec<String> {
+        self.supported_assets
+            .iter()
+            .map(|a| a.id.clone())
+            .filter(|id| id.len() == 64 && id.chars().all(|c| c.is_ascii_hexdigit()))
+            .collect()
+    }
+
     /// Every field comes from an env var - see `dev/README.md` / `dev/.env.example`
     /// for what each one means and its local-dev default. In prod they're set on the
     /// container directly (`infra/k8s/deployment.yaml`); for local dev, `main.rs`
@@ -66,13 +84,19 @@ impl Config {
         let environment = Environment::parse(&required("ENVIRONMENT")?)?;
         let disable_mtls = env_bool("DISABLE_MTLS");
         validate_mtls(environment, disable_mtls)?;
+        let namespace = or_default("K8S_NAMESPACE", "ember-nodes");
 
         Ok(Self {
             environment,
             disable_mtls,
             database_url: required("DATABASE_URL")?,
-            namespace: or_default("K8S_NAMESPACE", "ember-nodes"),
-            cln_image: or_default("CLN_IMAGE", "ember/cln:liquid-evm-swap-724c9f5"),
+            internal_addr: or_default("INTERNAL_ADDR", "0.0.0.0:8080"),
+            internal_url: or_default(
+                "INTERNAL_URL",
+                &format!("http://ember-server-internal.{namespace}.svc.cluster.local:8080"),
+            ),
+            namespace,
+            cln_image: or_default("CLN_IMAGE", "ember/cln:liquid-evm-swap-46d1575"),
             bitcoind_secret_name: or_default("BITCOIND_SECRET_NAME", "bitcoind-credentials"),
             network: or_default("LIGHTNING_NETWORK", "liquid-regtest"),
             storage_size: or_default("NODE_STORAGE_SIZE", "1Gi"),
