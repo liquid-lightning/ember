@@ -52,8 +52,14 @@ if kubectl get namespace "$NS" >/dev/null 2>&1; then
 fi
 
 # Rewrites a production manifest from ember-nodes to the e2e namespace,
-# including in-cluster DNS names like ember-server-internal.ember-nodes.svc.
-render() { sed -e "s/ember-nodes/$NS/g" "$1"; }
+# including in-cluster DNS names like ember-server-internal.ember-nodes.svc,
+# and from liquid-testnet (the manifests' default) to liquid-regtest, which
+# the suite needs to mine blocks and mint its own coins: elementsd's
+# LIQUID_NETWORK, ember-server's LIGHTNING_NETWORK, cln-swap's
+# LIGHTNINGD_NETWORK.
+render() {
+    sed -e "s/ember-nodes/$NS/g" -e "s/^\( *value: \)liquid-testnet\$/\1liquid-regtest/" "$1"
+}
 
 elements() {
     kubectl exec -n "$NS" elementsd-0 -- elements-cli -chain=liquid-regtest \
@@ -99,6 +105,8 @@ render "$REPO_ROOT/infra/k8s/elementsd/deployment.yaml" | kubectl apply -f - >/d
 kubectl rollout status -n "$NS" deployment/postgres --timeout=180s
 kubectl rollout status -n "$NS" statefulset/elementsd --timeout=300s
 until elements getblockchaininfo >/dev/null 2>&1; do sleep 2; done
+CHAIN="$(elements getblockchaininfo | json 'd["chain"]')"
+[ "$CHAIN" = liquid-regtest ] || { echo "elementsd came up on chain '$CHAIN', not liquid-regtest" >&2; exit 1; }
 
 # --- chain: faucet wallet + test asset ---------------------------------------
 # liquid-regtest has no mining subsidy - the only coins are -initialfreecoins,

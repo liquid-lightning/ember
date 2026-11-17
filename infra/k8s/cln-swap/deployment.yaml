@@ -66,8 +66,9 @@ spec:
           # cluster must not try to re-pull it.
           imagePullPolicy: IfNotPresent
           env:
+            # Must match LIQUID_NETWORK in infra/k8s/elementsd/deployment.yaml.
             - name: LIGHTNINGD_NETWORK
-              value: liquid-regtest
+              value: liquid-testnet
             - name: BITCOIN_RPCCONNECT
               valueFrom:
                 secretKeyRef:

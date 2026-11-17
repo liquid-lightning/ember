@@ -41,8 +41,9 @@ spec:
               value: ember-nodes
             - name: CLN_IMAGE
               value: ember/cln:liquid-evm-swap-46d1575
+            # Must match LIQUID_NETWORK in infra/k8s/elementsd/deployment.yaml.
             - name: LIGHTNING_NETWORK
-              value: liquid-regtest
+              value: liquid-testnet
             - name: RUST_LOG
               value: info
             # Cross-asset payments (see dev/README.md's "Testing

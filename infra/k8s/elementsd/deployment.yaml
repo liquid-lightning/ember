@@ -14,9 +14,14 @@
 #     --from-literal=rpcuser=<same rpcuser as elementsd-credentials below> \
 #     --from-literal=rpcpassword=<same rpcpassword as elementsd-credentials below>
 #
-# and set LIGHTNING_NETWORK on ember-server's own deployment.yaml to whatever
-# CLN --network value corresponds to the -chain this StatefulSet runs
-# (liquidtestnet below -> liquid-testnet; switch both together).
+# The chain is chosen by LIQUID_NETWORK below, spelled the way CLN spells
+# it (liquid-testnet, the default, or liquid-regtest, which only the e2e
+# suite uses - tests/e2e/infra/up.sh rewrites it). The startup script maps
+# it to elementsd's own -chain name (liquid-testnet -> liquidtestnet), so
+# the same string goes into LIGHTNING_NETWORK on ember-server's
+# deployment.yaml and LIGHTNINGD_NETWORK on cln-swap's - change all three
+# together. Each chain keeps its own subdirectory under -datadir, so
+# switching doesn't clobber the other chain's data on the PVC.
 
 apiVersion: apps/v1
 kind: StatefulSet
@@ -52,40 +57,64 @@ spec:
           # container runtime (`docker save ... | ctr images import -` or
           # equivalent) is actually used.
           imagePullPolicy: IfNotPresent
+          # A shell wrapper rather than a plain arg list: the -chain value
+          # and the regtest-only flags depend on LIQUID_NETWORK, which
+          # Kubernetes' own $(VAR) arg substitution can't branch on.
           command:
-            - elementsd
-            # This cluster is a local/test deployment, not a real Liquid
-            # testnet rollout - regtest conveniently also matches CLN's own
-            # --network=liquid-regtest string exactly (no hyphenation
-            # mismatch, unlike testnet's liquidtestnet/liquid-testnet).
-            - -chain=liquid-regtest
-            - -datadir=/data
-            - -printtoconsole
-            - -server=1
-            - -txindex=1
-            - -validatepegin=0
-            - -fallbackfee=0.00001
-            - -port=7040
-            - -rpcport=7041
-            - -rpcbind=0.0.0.0
-            - -rpcallowip=0.0.0.0/0
-            # liquid-regtest, like real Liquid, has zero block-mining
-            # subsidy - generatetoaddress mines blocks fine, but every
-            # coinbase output is worth 0, so mining alone never funds
-            # anyone. This mints the chain's entire supply at genesis
-            # into a single bare anyone-can-spend (OP_TRUE) output
-            # instead - same technique dev/fund-swap.sh already uses for
-            # the local dev stack's own elementsd. 21,000,000, same unit
-            # scale as real L-BTC's 8 decimals. Only takes effect at
-            # genesis - changing this on an already-initialized data
-            # directory does nothing; wipe the PVC to pick up a change.
-            - -initialfreecoins=2100000000000000
-            # $(VAR) here is Kubernetes' own command/args substitution from
-            # this container's env below, not a shell expansion -- there's
-            # no shell in this command form.
-            - -rpcuser=$(ELEMENTS_RPCUSER)
-            - -rpcpassword=$(ELEMENTS_RPCPASSWORD)
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              case "$LIQUID_NETWORK" in
+                liquid-testnet)
+                  # Public Liquid testnet peers (no DNS seeds for it).
+                  # -trim_headers: Liquid headers carry the federation's
+                  # block signatures, and with ~2.7M of them held fully in
+                  # memory, loading the block index alone blows past the
+                  # memory limit below (OOMKilled right after
+                  # "LoadBlockIndexGuts: ... untrimmed (fully in-memory)
+                  # headers"). Trimming drops those fields from memory; the
+                  # cost is not serving old headers/blocks to other peers,
+                  # which this node never needs to do.
+                  set -- -chain=liquidtestnet \
+                    -trim_headers=1 \
+                    -addnode=liquid-testnet.blockstream.com:18892 \
+                    -addnode=liquidtestnet.com:18891
+                  ;;
+                liquid-regtest)
+                  # liquid-regtest, like real Liquid, has zero block-mining
+                  # subsidy - generatetoaddress mines blocks fine, but every
+                  # coinbase output is worth 0, so mining alone never funds
+                  # anyone. This mints the chain's entire supply at genesis
+                  # into a single bare anyone-can-spend (OP_TRUE) output
+                  # instead - same technique dev/fund-swap.sh uses for the
+                  # local dev stack's own elementsd. 21,000,000, same unit
+                  # scale as real L-BTC's 8 decimals. Only takes effect at
+                  # genesis - wipe the PVC to pick up a change.
+                  set -- -chain=liquid-regtest -initialfreecoins=2100000000000000
+                  ;;
+                *)
+                  echo "LIQUID_NETWORK must be liquid-testnet or liquid-regtest, got '$LIQUID_NETWORK'" >&2
+                  exit 1
+                  ;;
+              esac
+              exec elementsd "$@" \
+                -datadir=/data \
+                -printtoconsole \
+                -server=1 \
+                -txindex=1 \
+                -validatepegin=0 \
+                -fallbackfee=0.00001 \
+                -port=7040 \
+                -rpcport=7041 \
+                -rpcbind=0.0.0.0 \
+                -rpcallowip=0.0.0.0/0 \
+                -rpcuser="$ELEMENTS_RPCUSER" \
+                -rpcpassword="$ELEMENTS_RPCPASSWORD"
           env:
+            # liquid-testnet or liquid-regtest - see the header comment.
+            - name: LIQUID_NETWORK
+              value: liquid-testnet
             - name: ELEMENTS_RPCUSER
               valueFrom:
                 secretKeyRef:
@@ -112,9 +141,8 @@ spec:
               cpu: "2"
               memory: 2560Mi
           readinessProbe:
-            # A plain TCP check, not an authenticated RPC call: probe exec
-            # commands don't get the same $(VAR) env substitution as
-            # command/args above, and -rpcbind above means the port only
+            # A plain TCP check, not an authenticated RPC call (it would
+            # need the credentials and the chain name), and -rpcbind above means the port only
             # accepts connections once elementsd's RPC server is actually up.
             tcpSocket:
               port: rpc
