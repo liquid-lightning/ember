@@ -1,0 +1,115 @@
+# Postgres for ember-server's registry (nodes, settings, price pairs) and,
+# most importantly, ember's CA (the single-row `ca` table - see DEPLOY.md's
+# "Certificates" section). A StatefulSet with a PVC: the data must survive pod
+# restarts and rescheduling.
+#
+# Uses the official postgres image as-is - nothing to build. Create the
+# credentials secret first (never commit real values):
+#
+#   kubectl create secret generic postgres-credentials -n ember-nodes \
+#     --from-literal=user=ember \
+#     --from-literal=password="$(openssl rand -hex 24)" \
+#     --from-literal=db=ember
+#
+#   kubectl apply -f infra/k8s/postgres/
+#
+# ember-server then reaches it at
+#   postgres://ember:<password>@postgres.ember-nodes.svc.cluster.local:5432/ember
+# (that's the `url` in the ember-database secret - see DEPLOY.md step 3).
+#
+# Single replica, no HA/replication. For real funds, a managed Postgres
+# (RDS/Cloud SQL/...) with automated backups is the safer choice; if you keep
+# this one, back it up (DEPLOY.md, "Postgres backups").
+
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: ember-nodes
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+    spec:
+      terminationGracePeriodSeconds: 60
+      # Start directly as the image's `postgres` user (uid/gid 999 in the
+      # Debian-based image) instead of root. The image's entrypoint then
+      # skips its `gosu` root->postgres step entirely - seen spinning at 100%
+      # CPU forever as PID 1 on a k3s host, so Postgres never started and
+      # logged nothing. The data dir must be writable by uid 999: k3s's
+      # local-path provisioner creates volumes 0777, and fsGroup covers
+      # provisioners that honour it.
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+        - name: postgres
+          image: postgres:17
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: user
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: password
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: db
+            # Subdirectory of the mount: some volume types put a lost+found
+            # at the mount root, which makes initdb refuse to start.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+# ClusterIP only - never expose Postgres outside the cluster. Reach it from
+# your machine with `kubectl port-forward` (DEPLOY.md step 4).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: ember-nodes
+spec:
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
