@@ -399,6 +399,32 @@ impl Scheduler for SchedulerService {
             .get_phase(&record.id.to_string(), &record.namespace)
             .await
             .map_err(internal)?;
+
+        // A device asking about its own stopped (idle-reaped) node is the
+        // user coming back: start waking it here instead of only reporting
+        // Stopped. Clients (light-app's awaitNodeReady) poll NodeInfo until
+        // the node is Running *before* making any proxied CLN call - the
+        // only other thing that wakes a node (NodeResolver::wake) - so
+        // without this they'd wait on a node nobody ever scales back up.
+        // Non-blocking: scale to 1 and report Provisioning; the client's
+        // next polls see it move to Running.
+        let live_phase = if live_phase == scheduler::NodePhase::Stopped {
+            tracing::info!(node_id = %id, "waking stopped node (NodeInfo)");
+            self.k8s
+                .scale(&record.id.to_string(), &record.namespace, 1)
+                .await
+                .map_err(|e| {
+                    tracing::warn!(node_id = %id, error = %e, "failed to scale node up");
+                    Status::unavailable(format!("waking node: {e}"))
+                })?;
+            // Counts as activity: otherwise the node's last_activity is
+            // still from before it was reaped, and the next reaper tick
+            // would scale it straight back down once it's Running.
+            let _ = self.registry.touch_activity(id).await;
+            scheduler::NodePhase::Provisioning
+        } else {
+            live_phase
+        };
         let phase = proto_phase(live_phase);
 
         let phase_str = db_phase(phase);
@@ -414,6 +440,10 @@ impl Scheduler for SchedulerService {
             // the swap service again. No-op (never surfaced to the
             // caller) if `ember-cli set-swap-service` hasn't configured one.
             if phase == NodePhase::Running {
+                // Drop any channel cached from before the node stopped, and
+                // restart the idle clock from the moment it's usable.
+                self.channels.evict(&record.grpc_addr);
+                let _ = self.registry.touch_activity(id).await;
                 self.connect_to_swap_service(record.grpc_addr.clone());
             }
             // Best-effort: a failed write here just means the registry
