@@ -552,11 +552,21 @@ cp ~/ember-certs/{app-cert.pem,app-key.pem,ca.pem} ../ember-client/.resources/tl
 
 ### 7b. Point the app at the server
 
-In `light-app/app/build.gradle.kts`, set:
+Set these in the same shell as 7a. `light-app/app/build.gradle.kts` reads
+them at build time; you don't need to edit the file.
 
-```kotlin
-buildConfigField("String", "EMBER_ADDR", "\"https://<EMBER_HOST>:50051\"")
+```bash
+export EMBER_ADDR=https://$EMBER_HOST:50051   # the scheme, host and port the phone dials
+export EMBER_NETWORK=liquid-testnet           # must match ember-server's LIGHTNING_NETWORK
 ```
+
+- Instead of environment variables, you can pass `-PEMBER_ADDR=...` and
+  `-PEMBER_NETWORK=...` to `./gradlew`.
+- If unset, `EMBER_ADDR` defaults to `https://10.0.2.2:50051` (the Android
+  emulator's alias for your machine) and `EMBER_NETWORK` defaults to
+  `liquid-testnet`.
+- `EMBER_HOST` is the hostname alone, with no scheme or port. `EMBER_ADDR` is
+  the full URL.
 
 ### 7c. Build
 
