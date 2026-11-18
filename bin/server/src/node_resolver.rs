@@ -71,14 +71,32 @@ impl NodeResolver {
     /// correct after this returns — no re-fetch needed.
     async fn wake(&self, node: &NodeRecord) -> Result<(), Status> {
         let node_id = node.id.to_string();
+        let started = std::time::Instant::now();
+        tracing::info!(node_id = %node.id, "waking stopped node");
         self.k8s
             .scale(&node_id, &node.namespace, 1)
             .await
-            .map_err(|e| Status::unavailable(format!("waking node: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(node_id = %node.id, error = %e, "failed to scale node up");
+                Status::unavailable(format!("waking node: {e}"))
+            })?;
         self.k8s
             .wait_ready(&node_id, &node.namespace, self.wake_timeout)
             .await
-            .map_err(|e| Status::unavailable(format!("node did not wake up in time: {e}")))?;
+            .map_err(|e| {
+                tracing::warn!(
+                    node_id = %node.id,
+                    error = %e,
+                    timeout_s = self.wake_timeout.as_secs(),
+                    "node did not wake up in time"
+                );
+                Status::unavailable(format!("node did not wake up in time: {e}"))
+            })?;
+        tracing::info!(
+            node_id = %node.id,
+            wake_ms = started.elapsed().as_millis() as u64,
+            "node is up (woken)"
+        );
         self.channels.evict(&node.grpc_addr);
         let _ = self.registry.set_phase(node.id, "running").await;
         Ok(())

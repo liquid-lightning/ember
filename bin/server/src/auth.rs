@@ -51,3 +51,25 @@ pub fn device_node_id<T>(request: &Request<T>) -> Result<Uuid, Status> {
 pub fn device_cn(node_id: Uuid) -> String {
     format!("{DEVICE_CN_PREFIX}{node_id}{DEVICE_CN_SUFFIX}")
 }
+
+/// Short label for whoever presented `leaf` (a DER client certificate),
+/// for request logs only — never an authorization decision. A device cert
+/// yields its node id, anything else (e.g. ember-client's baked-in pre-auth
+/// "app" identity used by `Register`/`Recover`) its CN.
+pub fn describe_caller(leaf: &[u8]) -> String {
+    let Ok((_, cert)) = x509_parser::parse_x509_certificate(leaf) else {
+        return "invalid-cert".to_string();
+    };
+    let Some(cn) = cert
+        .subject()
+        .iter_common_name()
+        .next()
+        .and_then(|cn| cn.as_str().ok())
+    else {
+        return "no-cn".to_string();
+    };
+    cn.strip_prefix(DEVICE_CN_PREFIX)
+        .and_then(|rest| rest.strip_suffix(DEVICE_CN_SUFFIX))
+        .map(|id| format!("node:{id}"))
+        .unwrap_or_else(|| format!("cn:{cn}"))
+}

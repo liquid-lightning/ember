@@ -18,14 +18,68 @@ use proto::cln::node_server::NodeServer;
 use proto::ember::assets::v1::assets_server::AssetsServer;
 use proto::ember::scheduler::v1::scheduler_server::SchedulerServer;
 use scheduler::NodeScheduler;
+use std::time::Duration;
+
+use tonic::transport::server::{TcpConnectInfo, TlsConnectInfo};
 use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
 use tower_http::trace::TraceLayer;
 
 use config::Config;
 
+// Per-request logging. Every gRPC call gets an INFO span carrying the
+// method, the caller's address and its certificate identity (node id for
+// device certs), so every line logged while handling it - including the
+// node lifecycle events below - is attributable to a request. Each call
+// logs "request" on arrival and "ok"/"failed" when it completes.
+fn request_span<B>(request: &http::Request<B>) -> tracing::Span {
+    let conn = request
+        .extensions()
+        .get::<TlsConnectInfo<TcpConnectInfo>>();
+    let peer = conn
+        .and_then(|c| c.get_ref().remote_addr())
+        .map(|a| a.to_string())
+        .unwrap_or_else(|| "-".to_string());
+    let caller = conn
+        .and_then(|c| c.peer_certs())
+        .and_then(|certs| certs.first().map(|leaf| auth::describe_caller(leaf)))
+        .unwrap_or_else(|| "-".to_string());
+    tracing::info_span!("grpc", method = %request.uri().path(), %peer, %caller)
+}
+
 fn record_request<B>(request: &http::Request<B>, _span: &tracing::Span) {
     metrics::counter!("ember_grpc_requests_total", "path" => request.uri().path().to_string())
         .increment(1);
+    tracing::info!("request");
+}
+
+fn log_status(status: &tonic::Status, elapsed: Duration) {
+    let latency_ms = elapsed.as_millis() as u64;
+    if status.code() == tonic::Code::Ok {
+        tracing::info!(latency_ms, "ok");
+    } else {
+        tracing::warn!(
+            code = ?status.code(),
+            message = %status.message(),
+            latency_ms,
+            "failed"
+        );
+    }
+}
+
+// A handler's error comes back trailers-only (grpc-status in the response
+// headers), so it's logged here; a successful response carries its status
+// in the trailers instead, logged by `log_eos` once the body ends.
+fn log_response<B>(response: &http::Response<B>, latency: Duration, _span: &tracing::Span) {
+    if let Some(status) = tonic::Status::from_header_map(response.headers()) {
+        log_status(&status, latency);
+    }
+}
+
+fn log_eos(trailers: Option<&http::HeaderMap>, stream_duration: Duration, _span: &tracing::Span) {
+    match trailers.and_then(tonic::Status::from_header_map) {
+        Some(status) => log_status(&status, stream_duration),
+        None => tracing::info!("finished without grpc-status"),
+    }
 }
 
 #[tokio::main]
@@ -35,7 +89,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // and never shipped in the prod image.
     let _ = dotenvy::from_path("dev/.env");
 
-    tracing_subscriber::fmt::init();
+    // Plain text when not on a terminal (kubectl logs), so lines aren't
+    // littered with ANSI colour codes. Level via RUST_LOG (default info).
+    tracing_subscriber::fmt()
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
 
     let config = Arc::new(Config::from_env()?);
     let addr = config.listen_addr.parse()?;
@@ -120,7 +182,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     Server::builder()
         .tls_config(tls)?
-        .layer(TraceLayer::new_for_grpc().on_request(record_request))
+        .layer(
+            TraceLayer::new_for_grpc()
+                .make_span_with(request_span)
+                .on_request(record_request)
+                .on_response(log_response)
+                .on_eos(log_eos)
+                // Failures are already logged by log_response/log_eos.
+                .on_failure(()),
+        )
         .add_service(NodeServer::new(node_proxy))
         .add_service(SchedulerServer::new(scheduler_service))
         .add_service(AssetsServer::new(assets_service))

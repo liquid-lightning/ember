@@ -229,6 +229,13 @@ impl SchedulerService {
             .map_err(internal)?
             .unzip();
 
+        tracing::info!(
+            node_id = %node_id,
+            %network,
+            image = %self.config.cln_image,
+            "provisioning new node"
+        );
+
         let spec = NodeDeploymentSpec {
             node_id: node_id_str.clone(),
             namespace: self.config.namespace.clone(),
@@ -271,6 +278,7 @@ impl SchedulerService {
             .await
             .map_err(internal)?;
 
+        tracing::info!(node_id = %node_id, "node created, waiting for it to come up");
         Ok(node_id)
     }
 
@@ -358,6 +366,7 @@ impl Scheduler for SchedulerService {
             .map_err(internal)?
             .ok_or_else(|| Status::not_found("no node registered for this node_id"))?;
 
+        tracing::info!(node_id = %record.id, phase = %record.phase, "recovered existing node");
         let issued = self.issue_device_cert(&req.csr, record.id)?;
 
         Ok(Response::new(RecoveryResponse {
@@ -394,6 +403,11 @@ impl Scheduler for SchedulerService {
 
         let phase_str = db_phase(phase);
         if phase_str != record.phase {
+            if phase == NodePhase::Running {
+                tracing::info!(node_id = %id, from = %record.phase, "node is up");
+            } else {
+                tracing::info!(node_id = %id, from = %record.phase, to = phase_str, "node phase changed");
+            }
             // A transition into Running - whether this is the node's first
             // boot or it just woke from idle, either way its peer
             // connections (if any) were just dropped, so connect it to
@@ -450,6 +464,7 @@ impl Scheduler for SchedulerService {
             .await
             .map_err(internal)?;
         self.registry.delete(id).await.map_err(internal)?;
+        tracing::info!(node_id = %id, "node deleted");
 
         Ok(Response::new(DeleteNodeResponse {}))
     }

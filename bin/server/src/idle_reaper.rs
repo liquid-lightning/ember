@@ -41,12 +41,17 @@ async fn reap_once(
     let cutoff = OffsetDateTime::now_utc() - idle_timeout;
 
     for node in registry.list_running_idle_since(cutoff).await? {
-        tracing::info!(node_id = %node.id, "scaling down idle node");
+        tracing::info!(
+            node_id = %node.id,
+            idle_timeout_s = idle_timeout.as_secs(),
+            "scaling down idle node"
+        );
         if let Err(e) = k8s.scale(&node.id.to_string(), &node.namespace, 0).await {
             tracing::warn!(node_id = %node.id, error = %e, "failed to scale down idle node");
             continue;
         }
         channels.evict(&node.grpc_addr);
+        tracing::info!(node_id = %node.id, "node is down (idle)");
         if let Err(e) = registry.set_phase(node.id, "stopped").await {
             tracing::warn!(
                 node_id = %node.id,
