@@ -129,7 +129,7 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `NODE_STORAGE_CLASS` | no | cluster default | StorageClass for each node's PVC. |
 | `IDLE_REAP_INTERVAL_SECS` | no | `60` | How often the idle reaper checks for idle nodes. The idle timeout itself is a live DB setting - see `ember-cli set-idle-timeout`. |
 | `NODE_WAKE_TIMEOUT_SECS` | no | `30` | How long to wait for a woken node's pod to become ready before failing the triggering call. |
-| `SUPPORTED_ASSETS` | no | (none) | Comma-separated `id:symbol:name` entries `ListAssets` offers. The swap service's own node_id/addr (connect-by-default) is a live DB setting now, not an env var - see `ember-cli set-swap-service` in "Testing cross-asset payments locally" above. |
+| `SUPPORTED_ASSETS` | no | (none) | Comma-separated `id:symbol:name[:precision]` entries `ListAssets` offers (`precision` = decimal places, default 8). The swap service's own node_id/addr (connect-by-default) is a live DB setting now, not an env var - see `ember-cli set-swap-service` in "Testing cross-asset payments locally" above. |
 | `LISTEN_ADDR` | no | `0.0.0.0:50051` | Address the gRPC service listens on. |
 | `METRICS_ADDR` | no | `0.0.0.0:9090` | Address the Prometheus metrics endpoint listens on. |
 | `INTERNAL_ADDR` | no | `0.0.0.0:8080` | Plain-HTTP, cluster-internal listener node plugins poll price pairs from (`GET /v1/price-pairs`). |

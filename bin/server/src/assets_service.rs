@@ -91,6 +91,7 @@ impl Assets for AssetsService {
                 id: a.id.clone(),
                 symbol: a.symbol.clone(),
                 name: a.name.clone(),
+                precision: Some(a.precision),
                 price: pairs
                     .iter()
                     .find(|p| p.to_asset == a.id)

@@ -25,7 +25,18 @@ pub struct SupportedAsset {
     pub id: String,
     pub symbol: String,
     pub name: String,
+    /// Decimal places of one whole unit (Liquid asset precision): a balance
+    /// of `n` base units is `n / 10^precision` of the asset. Optional 4th
+    /// field of the entry, [`DEFAULT_ASSET_PRECISION`] when omitted.
+    pub precision: u32,
 }
+
+/// Precision assumed when a `SUPPORTED_ASSETS` entry names none - 8, like
+/// L-BTC itself and most issued Liquid assets (e.g. USDt).
+pub const DEFAULT_ASSET_PRECISION: u32 = 8;
+
+/// Liquid's own maximum asset precision.
+const MAX_ASSET_PRECISION: u32 = 8;
 
 pub struct Config {
     pub environment: Environment,
@@ -134,9 +145,12 @@ fn env_bool(key: &str) -> bool {
     matches!(std::env::var(key), Ok(v) if v == "true" || v == "1")
 }
 
-/// Parses `SUPPORTED_ASSETS`: comma-separated `id:symbol:name` entries,
-/// e.g. `lbtc:L-BTC:Liquid Bitcoin,usdt:L-USDt:Tether USD`. Empty input
-/// (the default) means no assets configured, not an error.
+/// Parses `SUPPORTED_ASSETS`: comma-separated `id:symbol:name[:precision]`
+/// entries, e.g. `lbtc:L-BTC:Liquid Bitcoin,usdt:L-USDt:Tether USD:8`.
+/// `precision` defaults to [`DEFAULT_ASSET_PRECISION`]; a trailing field is
+/// only taken as the precision when it's a number, so names may still
+/// contain ':'. Empty input (the default) means no assets configured, not
+/// an error.
 fn parse_supported_assets(raw: &str) -> Result<Vec<SupportedAsset>, String> {
     raw.split(',')
         .map(str::trim)
@@ -144,15 +158,30 @@ fn parse_supported_assets(raw: &str) -> Result<Vec<SupportedAsset>, String> {
         .map(|entry| {
             let mut parts = entry.splitn(3, ':');
             match (parts.next(), parts.next(), parts.next()) {
-                (Some(id), Some(symbol), Some(name)) if !id.is_empty() && !symbol.is_empty() => {
+                (Some(id), Some(symbol), Some(rest)) if !id.is_empty() && !symbol.is_empty() => {
+                    let (name, precision) = match rest.rsplit_once(':') {
+                        Some((name, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
+                            let p: u32 = p.parse().map_err(|_| {
+                                format!("SUPPORTED_ASSETS entry {entry:?}: bad precision {p:?}")
+                            })?;
+                            if p > MAX_ASSET_PRECISION {
+                                return Err(format!(
+                                    "SUPPORTED_ASSETS entry {entry:?}: precision {p} > {MAX_ASSET_PRECISION}"
+                                ));
+                            }
+                            (name, p)
+                        }
+                        _ => (rest, DEFAULT_ASSET_PRECISION),
+                    };
                     Ok(SupportedAsset {
                         id: id.to_string(),
                         symbol: symbol.to_string(),
                         name: name.to_string(),
+                        precision,
                     })
                 }
                 _ => Err(format!(
-                    "SUPPORTED_ASSETS entry {entry:?} must be \"id:symbol:name\""
+                    "SUPPORTED_ASSETS entry {entry:?} must be \"id:symbol:name[:precision]\""
                 )),
             }
         })
@@ -223,6 +252,28 @@ mod tests {
         assert_eq!(assets[0].symbol, "L-BTC");
         assert_eq!(assets[0].name, "Liquid Bitcoin");
         assert_eq!(assets[1].id, "usdt");
+        assert_eq!(assets[0].precision, DEFAULT_ASSET_PRECISION);
+    }
+
+    #[test]
+    fn parse_supported_assets_reads_optional_precision() {
+        let assets = parse_supported_assets(
+            "usdt:L-USDt:Tether USD:8,pts:PTS:Points: v2:0,x:X:Name: with colon",
+        )
+        .unwrap();
+        assert_eq!(
+            (assets[0].name.as_str(), assets[0].precision),
+            ("Tether USD", 8)
+        );
+        assert_eq!(
+            (assets[1].name.as_str(), assets[1].precision),
+            ("Points: v2", 0)
+        );
+        assert_eq!(
+            (assets[2].name.as_str(), assets[2].precision),
+            ("Name: with colon", DEFAULT_ASSET_PRECISION)
+        );
+        assert!(parse_supported_assets("usdt:L-USDt:Tether USD:9").is_err());
     }
 
     #[test]
