@@ -111,8 +111,10 @@ CHAIN="$(elements getblockchaininfo | json 'd["chain"]')"
 # --- chain: faucet wallet + test asset ---------------------------------------
 # liquid-regtest has no mining subsidy - the only coins are -initialfreecoins,
 # minted at genesis into an anyone-can-spend output (same as dev/fund-swap.sh).
-# "faucet" is deliberately the ONLY wallet: every node's assetchan.py then
-# reaches it as elementsd's default wallet without extra config.
+# "faucet" funds the chain and cln-swap's asset channels
+# (ASSETCHAN_ELEMENTS_WALLET=faucet). Every user node gets its own wallet,
+# cln-<node-id>, as its on-chain asset wallet (entrypoint.sh creates it), so
+# wallet RPCs here always name -rpcwallet=faucet explicitly.
 log "faucet wallet"
 elements createwallet faucet >/dev/null
 read -r G_TXID G_VOUT G_VALUE G_ASSET <<<"$(elements getblock "$(elements getblockhash 0)" 2 | python3 -c '
@@ -176,7 +178,7 @@ kubectl exec -n "$NS" deploy/postgres -- psql -U ember -d ember -t -A -c "select
     >"$STATE/tls/ca.pem"
 SWAP_ID="$(kubectl exec -n "$NS" cln-swap-0 -- lightning-cli --network=liquid-regtest getinfo | json 'd["id"]')"
 "$EMBER_CLI" set-swap-service --database-url "$DATABASE_URL" \
-    --node-id "$SWAP_ID" --addr "cln-swap.$NS.svc.cluster.local:9735"
+    --node-id "$SWAP_ID" --addr "cln-swap.$NS.svc.cluster.local:19735"
 "$EMBER_CLI" set-price-pair --database-url "$DATABASE_URL" \
     --from-asset lbtc --to-asset "$ASSET" --rate-ppm 1000000
 

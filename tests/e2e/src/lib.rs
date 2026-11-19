@@ -99,7 +99,7 @@ impl Env {
     /// The swap service's address as ember is configured to hand it out:
     /// its Service DNS name, not a pod IP.
     pub fn swap_service_addr(&self) -> String {
-        format!("cln-swap.{}.svc.cluster.local:9735", self.namespace)
+        format!("cln-swap.{}.svc.cluster.local:19735", self.namespace)
     }
 
     pub fn swap_node_id_bytes(&self) -> Vec<u8> {
@@ -364,7 +364,7 @@ impl User {
             .connect_peer(ConnectRequest {
                 id: peer.pubkey_hex(),
                 host: Some(host),
-                port: Some(9735),
+                port: Some(19735), // CLN_P2P_PORT (scheduler::P2P_PORT)
             })
             .await
             .with_context(|| format!("{} connecting to {}", self.name, peer.name))?;

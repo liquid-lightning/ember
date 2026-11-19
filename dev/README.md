@@ -67,7 +67,7 @@ dev/fund-swap.sh 10   # sends 10 L-BTC to cln-swap; see the script's own
    `docker-compose.yml`) and tell `ember-server` about it with:
    ```bash
    ember-cli set-swap-service --database-url "$DATABASE_URL" \
-     --node-id <cln-swap's node id> --addr cln-swap:9735
+     --node-id <cln-swap's node id> --addr cln-swap:19735
    ```
    (a live DB setting, not an env var - takes effect immediately, no
    restart of `ember-server` needed). Restart (`task down && task up`) so
@@ -205,7 +205,7 @@ RUST_LOG=info
 # env var - fill in after first starting cln-swap, via `lightning-cli
 # getinfo`'s `id`, then:
 #   ember-cli set-swap-service --database-url "$DATABASE_URL" \
-#     --node-id <id> --addr cln-swap:9735
+#     --node-id <id> --addr cln-swap:19735
 # Leave it unset (the default) to turn the whole feature off.
 
 # Assets ListAssets offers, comma-separated id:symbol:name.

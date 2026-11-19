@@ -18,11 +18,17 @@ use crate::spec::NodeDeploymentSpec;
 #[path = "manifests_tests.rs"]
 mod tests;
 
-pub const GRPC_PORT: i32 = 9736;
-pub const P2P_PORT: i32 = 9735;
+pub const GRPC_PORT: i32 = 19736;
+pub const P2P_PORT: i32 = 19735;
 pub const LIGHTNING_DATA_DIR: &str = "/root/.lightning";
 pub const DATA_VOLUME_NAME: &str = "data";
 const CERTS_MOUNT_PATH: &str = "/certs";
+
+/// The node's own elementsd wallet (`ASSETCHAN_ELEMENTS_WALLET`): same
+/// name as its Kubernetes resources, so it's obvious which node owns it.
+pub fn elements_wallet_name(node_id: &str) -> String {
+    resource_name(node_id)
+}
 
 pub fn resource_name(node_id: &str) -> String {
     format!("cln-{node_id}")
@@ -161,6 +167,19 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
             value: Some("client".to_string()),
             ..Default::default()
         },
+        // The ports lightningd binds (entrypoint.sh), written explicitly so
+        // they always match this pod's containerPorts and Service even if
+        // the image's own defaults change.
+        EnvVar {
+            name: "CLN_P2P_PORT".to_string(),
+            value: Some(P2P_PORT.to_string()),
+            ..Default::default()
+        },
+        EnvVar {
+            name: "CLN_GRPC_PORT".to_string(),
+            value: Some(GRPC_PORT.to_string()),
+            ..Default::default()
+        },
         bitcoind_env_var(
             "BITCOIN_RPCCONNECT",
             "rpcconnect",
@@ -185,6 +204,14 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
         container_env.push(EnvVar {
             name: "ASSETCHAN_ASSETS".to_string(),
             value: Some(spec.assetchan_assets.join(",")),
+            ..Default::default()
+        });
+        // The node's own elementsd wallet - its on-chain asset wallet
+        // (entrypoint.sh creates/loads it). Without this, assetchan.py
+        // would use elementsd's default wallet, shared by every node.
+        container_env.push(EnvVar {
+            name: "ASSETCHAN_ELEMENTS_WALLET".to_string(),
+            value: Some(elements_wallet_name(&spec.node_id)),
             ..Default::default()
         });
     }

@@ -238,7 +238,7 @@ RUN pip install --no-cache-dir --break-system-packages /tmp/pyln-client && \
 COPY --from=builder      /opt/lightningd/tools/docker-entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-EXPOSE 9735 9736 9835
+EXPOSE 19735 19736 9835
 
 COPY entrypoint.sh /usr/local/bin/ember-entrypoint.sh
 RUN chmod +x /usr/local/bin/ember-entrypoint.sh

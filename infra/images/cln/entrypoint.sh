@@ -5,8 +5,8 @@ set -euo pipefail
 : "${BITCOIN_RPCPORT:?BITCOIN_RPCPORT is required}"
 : "${BITCOIN_RPCUSER:?BITCOIN_RPCUSER is required}"
 : "${BITCOIN_RPCPASSWORD:?BITCOIN_RPCPASSWORD is required}"
-: "${CLN_GRPC_PORT:=9736}"
-: "${CLN_P2P_PORT:=9735}"
+: "${CLN_GRPC_PORT:=19736}"
+: "${CLN_P2P_PORT:=19735}"
 : "${ASSETSWAP_MODE:=client}"
 : "${ASSETSWAP_PROVIDER:=}"
 : "${PRICETIERS_EMBER_URL:=}"
@@ -16,12 +16,43 @@ set -euo pipefail
 
 PLUGIN_DIR=/usr/local/libexec/c-lightning/plugins
 
+# elementsd JSON-RPC with this node's bitcoin-rpc* creds; the password goes
+# over stdin so it never shows up in `ps`.
+elements_rpc() {
+    printf '%s\n' "${BITCOIN_RPCPASSWORD}" | elements-cli -stdinrpcpass \
+        -rpcconnect="${BITCOIN_RPCCONNECT}" -rpcport="${BITCOIN_RPCPORT}" \
+        -rpcuser="${BITCOIN_RPCUSER}" "$@"
+}
+
+# Load elementsd wallet $1, creating it the first time. load_on_startup
+# makes elementsd reload it after its own restarts too; this still runs on
+# every boot for wallets loaded before that flag was set.
+ensure_elements_wallet() {
+    local wallet="$1" i
+    for i in $(seq 1 30); do
+        elements_rpc listwallets >/dev/null 2>&1 && break
+        echo "waiting for elementsd ($i/30)..." >&2
+        sleep 2
+    done
+    if elements_rpc listwallets | grep -q "\"${wallet}\""; then
+        return 0
+    fi
+    if elements_rpc -named loadwallet filename="${wallet}" load_on_startup=true >/dev/null 2>&1; then
+        echo "loaded elementsd wallet ${wallet}" >&2
+    else
+        elements_rpc -named createwallet wallet_name="${wallet}" load_on_startup=true >/dev/null
+        echo "created elementsd wallet ${wallet}" >&2
+    fi
+}
+
 # Written to a 0600 tmpfile instead of passed as CLI args so the
 # bitcoind RPC password doesn't show up in `docker inspect`/`ps`.
 conf_file="$(mktemp)"
 # bind-addr pinned explicitly: lightningd's own default p2p port depends on
-# the network (20735 on liquid-regtest, not 9735), which silently broke the
-# p2p Service ports and the swap-service address (host:9735) everywhere.
+# the network (19735 on liquid-testnet, 20735 on liquid-regtest), and a
+# mismatch silently breaks the p2p Service ports and the swap-service
+# address (host:19735). 19735/19736 everywhere - ember's scheduler also
+# passes CLN_P2P_PORT/CLN_GRPC_PORT explicitly.
 cat > "${conf_file}" <<EOF
 bind-addr=0.0.0.0:${CLN_P2P_PORT}
 grpc-host=0.0.0.0
@@ -92,9 +123,17 @@ fi
 # without it a swap payment can be routed into a foreign-asset channel and
 # refused. It disables itself entirely when no assetchan-asset is set.
 # assetchan.py reuses this conf's bitcoin-rpc* creds for elementsd;
-# assetchan-elements-wallet is only needed on a node that funds asset
-# channels itself (it names the elementsd wallet holding the asset).
+# assetchan-elements-wallet names the elementsd wallet holding the node's
+# assets. Without it assetchan.py falls back to elementsd's default wallet,
+# which is shared by every node - never leave it unset on a user's node.
 if [ -n "${ASSETCHAN_ASSETS}" ]; then
+    # Per-user nodes get their own elementsd wallet (ember's scheduler sets
+    # ASSETCHAN_ELEMENTS_WALLET=cln-<node-id>): it is the node's on-chain
+    # asset wallet - receive, send, and asset channel funding all go
+    # through it, since CLN's own wallet skips every non-L-BTC output.
+    if [ -n "${ASSETCHAN_ELEMENTS_WALLET}" ]; then
+        ensure_elements_wallet "${ASSETCHAN_ELEMENTS_WALLET}"
+    fi
     {
         echo "important-plugin=${PLUGIN_DIR}/assetchan.py"
         old_ifs="${IFS}"

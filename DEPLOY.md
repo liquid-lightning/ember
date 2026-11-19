@@ -609,7 +609,7 @@ SWAP_ID=$(kubectl exec -n ember-nodes cln-swap-0 -- \
   lightning-cli --network=liquid-testnet getinfo | jq -r .id)   # your LIGHTNING_NETWORK
 
 $EMBER_CLI set-swap-service --database-url "$DATABASE_URL" \
-  --node-id "$SWAP_ID" --addr cln-swap.ember-nodes.svc.cluster.local:9735
+  --node-id "$SWAP_ID" --addr cln-swap.ember-nodes.svc.cluster.local:19735
 $EMBER_CLI set-price-pair --database-url "$DATABASE_URL" \
   --from-asset lbtc --to-asset <asset-id> --rate-ppm 1000000
 ```
@@ -619,6 +619,45 @@ $EMBER_CLI set-price-pair --database-url "$DATABASE_URL" \
 - Add the asset to `SUPPORTED_ASSETS` on ember-server and restart it.
 - **Back up the `cln-swap` PVC.** The node generates its own `hsm_secret`, so it
   cannot be recreated from anything else.
+
+### 8d. Users' on-chain asset wallets
+
+CLN's own wallet only holds L-BTC: it skips every output in another asset. So
+each user node keeps its on-chain assets in its **own elementsd wallet**,
+`cln-<node-id>`. The scheduler passes the name as `ASSETCHAN_ELEMENTS_WALLET`,
+and the node's entrypoint creates or loads the wallet at boot. The app
+receives, sends and funds asset channels through it.
+
+- Liquid fees are always L-BTC, paid from that same wallet. The app shows its
+  L-BTC as "Fee balance" and tops it up from the user's CLN wallet.
+- The keys of these wallets live in elementsd, not in the user's mnemonic:
+  **back up elementsd's wallets** (`/data/<chain>/wallets/` on its PVC). They
+  are the only copy of users' on-chain assets.
+- With more than one wallet loaded, every wallet RPC needs `-rpcwallet=<name>`
+  (for example `-rpcwallet=faucet`).
+- Nodes created before this change have neither variable up to date. Set both
+  on every existing user node (its pod restarts once). They also keep their
+  old ports: their Service and the gRPC address ember stored for them say
+  9735/9736, while the image now defaults to 19735/19736 (see "Ports" below):
+
+  ```bash
+  IDS="<asset id>,<asset id>"    # every issued asset, as in SUPPORTED_ASSETS
+  for sts in $(kubectl get sts -n ember-nodes -l app.kubernetes.io/name=cln -o name); do
+    kubectl set env -n ember-nodes "$sts" ASSETCHAN_ASSETS="$IDS" \
+      ASSETCHAN_ELEMENTS_WALLET="${sts#statefulset.apps/}" \
+      CLN_P2P_PORT=9735 CLN_GRPC_PORT=9736
+  done
+  ```
+
+### Ports
+
+CLN nodes listen on **19735** (p2p) and **19736** (gRPC), Liquid testnet's
+default p2p port. `entrypoint.sh` pins them (`CLN_P2P_PORT`/`CLN_GRPC_PORT`),
+the scheduler passes them to every node it creates, and `cln-swap`'s Service
+uses them too, so the swap service is registered as
+`cln-swap.ember-nodes.svc.cluster.local:19735` (`set-swap-service`, step 8b).
+After switching an existing `cln-swap` to these ports, run `set-swap-service`
+again with `:19735`.
 
 ---
 

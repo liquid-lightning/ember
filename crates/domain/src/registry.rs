@@ -358,7 +358,7 @@ mod tests {
                 user_id: "user-1",
                 namespace: "ember-nodes",
                 phase: "provisioning",
-                grpc_addr: "cln-demo.ember-nodes.svc.cluster.local:9736",
+                grpc_addr: "cln-demo.ember-nodes.svc.cluster.local:19736",
                 cert_secret_ref: "cln-demo-certs",
                 auth_pubkey: &auth_pubkey,
             })
@@ -416,7 +416,7 @@ mod tests {
                 user_id: "user-activity",
                 namespace: "ember-nodes",
                 phase: "running",
-                grpc_addr: "cln-activity.ember-nodes.svc.cluster.local:9736",
+                grpc_addr: "cln-activity.ember-nodes.svc.cluster.local:19736",
                 cert_secret_ref: "cln-activity-certs",
                 auth_pubkey: &[0x03u8; 33],
             })
@@ -447,7 +447,7 @@ mod tests {
                 user_id: "user-stale",
                 namespace: "ember-nodes",
                 phase: "running",
-                grpc_addr: "cln-stale.ember-nodes.svc.cluster.local:9736",
+                grpc_addr: "cln-stale.ember-nodes.svc.cluster.local:19736",
                 cert_secret_ref: "cln-stale-certs",
                 auth_pubkey: &[0x04u8; 33],
             })
@@ -459,7 +459,7 @@ mod tests {
                 user_id: "user-fresh",
                 namespace: "ember-nodes",
                 phase: "running",
-                grpc_addr: "cln-fresh.ember-nodes.svc.cluster.local:9736",
+                grpc_addr: "cln-fresh.ember-nodes.svc.cluster.local:19736",
                 cert_secret_ref: "cln-fresh-certs",
                 auth_pubkey: &[0x05u8; 33],
             })

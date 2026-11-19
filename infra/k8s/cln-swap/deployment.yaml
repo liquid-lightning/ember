@@ -23,7 +23,7 @@
 # the pod IP (it changes on every restart):
 #
 #   ember-cli set-swap-service --database-url <...> --node-id <id> \
-#     --addr cln-swap.ember-nodes.svc.cluster.local:9735
+#     --addr cln-swap.ember-nodes.svc.cluster.local:19735
 #
 # Reuses the cluster's existing bitcoind-credentials secret (infra/README.md)
 # - this node talks to the same shared elementsd every other CLN pod does.
@@ -115,9 +115,9 @@ spec:
               value: "faucet"
           ports:
             - name: p2p
-              containerPort: 9735
+              containerPort: 19735
             - name: grpc
-              containerPort: 9736
+              containerPort: 19736
           volumeMounts:
             - name: data
               mountPath: /root/.lightning
@@ -152,8 +152,8 @@ spec:
     app.kubernetes.io/name: cln-swap
   ports:
     - name: p2p
-      port: 9735
-      targetPort: 9735
+      port: 19735
+      targetPort: 19735
     - name: grpc
-      port: 9736
-      targetPort: 9736
+      port: 19736
+      targetPort: 19736

@@ -142,6 +142,7 @@ fn env_value(spec: &NodeDeploymentSpec, name: &str) -> Option<String> {
 fn assetchan_and_pricetiers_env_vars_omitted_when_not_configured() {
     let spec = test_spec();
     assert_eq!(env_value(&spec, "ASSETCHAN_ASSETS"), None);
+    assert_eq!(env_value(&spec, "ASSETCHAN_ELEMENTS_WALLET"), None);
     assert_eq!(env_value(&spec, "PRICETIERS_EMBER_URL"), None);
 }
 
@@ -194,4 +195,21 @@ fn volume_claim_template_requests_the_configured_storage_size() {
         .as_ref()
         .unwrap();
     assert_eq!(requests.get("storage").unwrap().0, "1Gi");
+}
+
+#[test]
+fn assetchan_gets_the_nodes_own_elements_wallet() {
+    let mut spec = test_spec();
+    spec.assetchan_assets = vec!["aa".repeat(32)];
+    assert_eq!(
+        env_value(&spec, "ASSETCHAN_ELEMENTS_WALLET"),
+        Some(format!("cln-{}", spec.node_id))
+    );
+}
+
+#[test]
+fn node_ports_are_passed_to_the_entrypoint() {
+    let spec = test_spec();
+    assert_eq!(env_value(&spec, "CLN_P2P_PORT"), Some(P2P_PORT.to_string()));
+    assert_eq!(env_value(&spec, "CLN_GRPC_PORT"), Some(GRPC_PORT.to_string()));
 }

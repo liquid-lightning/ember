@@ -54,7 +54,7 @@ spec:
             # it once infra/k8s/cln-swap is deployed via:
             #   ember-cli set-swap-service --database-url <...> \
             #     --node-id <cln-swap's node id> \
-            #     --addr cln-swap.ember-nodes.svc.cluster.local:9735
+            #     --addr cln-swap.ember-nodes.svc.cluster.local:19735
             # Leave it unset (the default) to turn the whole feature off.
             #
             # SUPPORTED_ASSETS also decides which issued assets every node
@@ -85,6 +85,11 @@ metadata:
   name: ember-server
   namespace: ember-nodes
 spec:
+  # Public gRPC (mTLS) entry point for the app. Needs a load-balancer
+  # implementation in the cluster (cloud, k3s/Docker Desktop built-in, or
+  # MetalLB on bare metal); its external IP/hostname must also be in
+  # LISTENER_SANS above.
+  type: LoadBalancer
   selector:
     app.kubernetes.io/name: ember-server
   ports:
