@@ -12,9 +12,12 @@ use proto::cln::assetswap::v1::asset_swap_client::AssetSwapClient;
 use proto::ember::assets::v1::assets_server::Assets;
 use proto::ember::assets::v1::{
     Asset, AssetBalance, AssetInvoiceRequest, AssetInvoiceResponse, AssetPrice, AssetQuoteTier,
-    GetAssetBalancesRequest, GetAssetBalancesResponse, GetSwapServiceRequest,
-    GetSwapServiceResponse, ListAssetsRequest, ListAssetsResponse, PayAssetInvoiceRequest,
-    PayAssetInvoiceResponse, QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse,
+    AssetUtxo, GetAssetBalancesRequest, GetAssetBalancesResponse, GetSwapServiceRequest,
+    GetSwapServiceResponse, ListAssetUtxosRequest, ListAssetUtxosResponse, AssetTxAmount, AssetTxOutput, AssetWalletTx,
+    ListAssetTransactionsRequest, ListAssetTransactionsResponse, ListAssetsRequest,
+    ListAssetsResponse, NewAssetAddressRequest, NewAssetAddressResponse, OpenAssetChannelRequest,
+    OpenAssetChannelResponse, PayAssetInvoiceRequest, PayAssetInvoiceResponse,
+    QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse, SendAssetRequest, SendAssetResponse,
 };
 use serde::Deserialize;
 use tonic::transport::Channel;
@@ -187,6 +190,7 @@ impl Assets for AssetsService {
             .await?
             .into_inner();
         Ok(Response::new(GetAssetBalancesResponse {
+            asset_wallet_lbtc_msat: result.asset_wallet_lbtc_msat,
             balances: result
                 .balances
                 .into_iter()
@@ -196,6 +200,117 @@ impl Assets for AssetsService {
                     onchain_balance_msat: b.onchain_balance_msat,
                 })
                 .collect(),
+        }))
+    }
+
+    async fn new_asset_address(
+        &self,
+        request: Request<NewAssetAddressRequest>,
+    ) -> Result<Response<NewAssetAddressResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let result = client
+            .new_asset_address(proto::cln::assetswap::v1::NewAssetAddressRequest {})
+            .await?
+            .into_inner();
+        Ok(Response::new(NewAssetAddressResponse {
+            address: result.address,
+        }))
+    }
+
+    async fn list_asset_transactions(
+        &self,
+        request: Request<ListAssetTransactionsRequest>,
+    ) -> Result<Response<ListAssetTransactionsResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let result = client
+            .list_asset_transactions(proto::cln::assetswap::v1::ListAssetTransactionsRequest {})
+            .await?
+            .into_inner();
+        Ok(Response::new(ListAssetTransactionsResponse {
+            transactions: result
+                .transactions
+                .into_iter()
+                .map(|t| AssetWalletTx {
+                    txid: t.txid,
+                    blockheight: t.blockheight,
+                    time: t.time,
+                    fee_msat: t.fee_msat,
+                    outputs: t
+                        .outputs
+                        .into_iter()
+                        .map(|o| AssetTxOutput { asset: o.asset, amount_msat: o.amount_msat, address: o.address })
+                        .collect(),
+                    amounts: t
+                        .amounts
+                        .into_iter()
+                        .map(|a| AssetTxAmount { asset: a.asset, amount_msat: a.amount_msat })
+                        .collect(),
+                })
+                .collect(),
+        }))
+    }
+
+    async fn list_asset_utxos(
+        &self,
+        request: Request<ListAssetUtxosRequest>,
+    ) -> Result<Response<ListAssetUtxosResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let result = client
+            .list_asset_utxos(proto::cln::assetswap::v1::ListAssetUtxosRequest {})
+            .await?
+            .into_inner();
+        Ok(Response::new(ListAssetUtxosResponse {
+            utxos: result
+                .utxos
+                .into_iter()
+                .map(|u| AssetUtxo {
+                    txid: u.txid,
+                    vout: u.vout,
+                    asset: u.asset,
+                    amount_msat: u.amount_msat,
+                    address: u.address,
+                    confirmations: u.confirmations,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn send_asset(
+        &self,
+        request: Request<SendAssetRequest>,
+    ) -> Result<Response<SendAssetResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let req = request.into_inner();
+        let result = client
+            .send_asset(proto::cln::assetswap::v1::SendAssetRequest {
+                address: req.address,
+                asset: req.asset,
+                amount_msat: req.amount_msat,
+            })
+            .await?
+            .into_inner();
+        Ok(Response::new(SendAssetResponse { txid: result.txid }))
+    }
+
+    async fn open_asset_channel(
+        &self,
+        request: Request<OpenAssetChannelRequest>,
+    ) -> Result<Response<OpenAssetChannelResponse>, Status> {
+        let mut client = self.client_for(&request).await?;
+        let req = request.into_inner();
+        let result = client
+            .open_asset_channel(proto::cln::assetswap::v1::OpenAssetChannelRequest {
+                peer_id: req.peer_id,
+                asset: req.asset,
+                amount_msat: req.amount_msat,
+                fee_reserve_sat: req.fee_reserve_sat,
+                announce: req.announce,
+            })
+            .await?
+            .into_inner();
+        Ok(Response::new(OpenAssetChannelResponse {
+            txid: result.txid,
+            channel_id: result.channel_id,
         }))
     }
 

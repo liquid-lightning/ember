@@ -15,10 +15,17 @@
 
 use crate::pb::assetswap::asset_swap_server::AssetSwap;
 use crate::pb::assetswap::{
-    AssetBalance, AssetInvoiceRequest, AssetInvoiceResponse, ListAssetBalancesRequest,
-    ListAssetBalancesResponse, PayAssetInvoiceRequest, PayAssetInvoiceResponse,
-    QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse, QuoteAssetTier,
+    AssetBalance, AssetInvoiceRequest, AssetInvoiceResponse, AssetUtxo, ListAssetBalancesRequest,
+    ListAssetBalancesResponse, ListAssetUtxosRequest, ListAssetUtxosResponse,
+    AssetTxAmount, AssetTxOutput, AssetWalletTx, ListAssetTransactionsRequest, ListAssetTransactionsResponse, NewAssetAddressRequest, NewAssetAddressResponse,
+    OpenAssetChannelRequest, OpenAssetChannelResponse, PayAssetInvoiceRequest,
+    PayAssetInvoiceResponse, QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse,
+    QuoteAssetTier, SendAssetRequest, SendAssetResponse,
 };
+
+/// elementsd's label for the chain's own asset in `getbalances` (and so in
+/// assetchan-funds): L-BTC is "bitcoin" there, every other asset its id.
+const ELEMENTS_LBTC_LABEL: &str = "bitcoin";
 
 fn internal_status(method: &str, e: impl std::fmt::Display) -> Status {
     Status::new(Code::Internal, format!("calling {method}: {e}"))
@@ -123,7 +130,7 @@ impl AssetSwap for Server {
             .call_raw("assetbalances", &serde_json::json!({}))
             .await
             .map_err(|e| internal_status("assetbalances", e))?;
-        let balances = result
+        let mut balances: Vec<AssetBalance> = result
             .get("balances")
             .and_then(serde_json::Value::as_array)
             .into_iter()
@@ -134,14 +141,216 @@ impl AssetSwap for Server {
                     .get("channel_balance_msat")
                     .and_then(serde_json::Value::as_u64)
                     .unwrap_or_default(),
-                onchain_balance_msat: b
-                    .get("onchain_balance_msat")
-                    .and_then(serde_json::Value::as_u64)
-                    .unwrap_or_default(),
+                // Filled in from the asset wallet below - assetbalances
+                // only knows channels.
+                onchain_balance_msat: 0,
             })
             .collect();
-        Ok(tonic::Response::new(ListAssetBalancesResponse { balances }))
+
+        // The node's elementsd asset wallet (assetchan.py). Missing when
+        // assetchan.py isn't loaded (no ASSETCHAN_ASSETS) - then there is
+        // no asset wallet, and channel balances alone are the answer.
+        let mut asset_wallet_lbtc_msat = 0;
+        if let Ok(funds) = rpc
+            .call_raw::<serde_json::Value, _>("assetchan-funds", &serde_json::json!({ "channels": false }))
+            .await
+        {
+            let held = funds.get("elements").and_then(serde_json::Value::as_object);
+            for (name, units) in held.into_iter().flatten() {
+                let msat = units.as_u64().unwrap_or_default().saturating_mul(1000);
+                if name == ELEMENTS_LBTC_LABEL {
+                    asset_wallet_lbtc_msat = msat;
+                    continue;
+                }
+                match balances.iter_mut().find(|b| &b.asset == name) {
+                    Some(b) => b.onchain_balance_msat = msat,
+                    None => balances.push(AssetBalance {
+                        asset: name.clone(),
+                        channel_balance_msat: 0,
+                        onchain_balance_msat: msat,
+                    }),
+                }
+            }
+        }
+        Ok(tonic::Response::new(ListAssetBalancesResponse {
+            balances,
+            asset_wallet_lbtc_msat,
+        }))
     }
+
+    async fn new_asset_address(
+        &self,
+        _request: tonic::Request<NewAssetAddressRequest>,
+    ) -> Result<tonic::Response<NewAssetAddressResponse>, tonic::Status> {
+        let mut rpc = ClnRpc::new(&self.rpc_path)
+            .await
+            .map_err(|e| Status::new(Code::Internal, e.to_string()))?;
+        let result: serde_json::Value = rpc
+            .call_raw("assetchan-newaddr", &serde_json::json!({}))
+            .await
+            .map_err(|e| internal_status("assetchan-newaddr", e))?;
+        let address = result
+            .get("address")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| internal_status("assetchan-newaddr", "no address in result"))?
+            .to_string();
+        Ok(tonic::Response::new(NewAssetAddressResponse { address }))
+    }
+
+    async fn send_asset(
+        &self,
+        request: tonic::Request<SendAssetRequest>,
+    ) -> Result<tonic::Response<SendAssetResponse>, tonic::Status> {
+        let req = request.into_inner();
+        let units = whole_units(req.amount_msat)?;
+        let mut rpc = ClnRpc::new(&self.rpc_path)
+            .await
+            .map_err(|e| Status::new(Code::Internal, e.to_string()))?;
+        let params = serde_json::json!({ "addr": req.address, "asset": req.asset, "amount": units });
+        let result: serde_json::Value = rpc
+            .call_raw("assetchan-send", &params)
+            .await
+            .map_err(|e| internal_status("assetchan-send", e))?;
+        let txid = result
+            .get("txid")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| internal_status("assetchan-send", "no txid in result"))?
+            .to_string();
+        Ok(tonic::Response::new(SendAssetResponse { txid }))
+    }
+
+    async fn open_asset_channel(
+        &self,
+        request: tonic::Request<OpenAssetChannelRequest>,
+    ) -> Result<tonic::Response<OpenAssetChannelResponse>, tonic::Status> {
+        let req = request.into_inner();
+        let units = whole_units(req.amount_msat)?;
+        let mut rpc = ClnRpc::new(&self.rpc_path)
+            .await
+            .map_err(|e| Status::new(Code::Internal, e.to_string()))?;
+        let mut params = serde_json::json!({
+            "id": req.peer_id,
+            "amount": units,
+            "asset": req.asset,
+            "announce": req.announce,
+        });
+        if let Some(reserve) = req.fee_reserve_sat {
+            params
+                .as_object_mut()
+                .expect("object literal above")
+                .insert("fee_reserve".to_string(), serde_json::Value::Number(reserve.into()));
+        }
+        let result: serde_json::Value = rpc
+            .call_raw("assetchan-open", &params)
+            .await
+            .map_err(|e| internal_status("assetchan-open", e))?;
+        let field = |name: &str| {
+            result
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        Ok(tonic::Response::new(OpenAssetChannelResponse {
+            txid: field("txid"),
+            channel_id: field("channel_id"),
+        }))
+    }
+
+    async fn list_asset_utxos(
+        &self,
+        _request: tonic::Request<ListAssetUtxosRequest>,
+    ) -> Result<tonic::Response<ListAssetUtxosResponse>, tonic::Status> {
+        let mut rpc = ClnRpc::new(&self.rpc_path)
+            .await
+            .map_err(|e| Status::new(Code::Internal, e.to_string()))?;
+        let result: serde_json::Value = rpc
+            .call_raw("assetchan-listunspent", &serde_json::json!({}))
+            .await
+            .map_err(|e| internal_status("assetchan-listunspent", e))?;
+        let str_of = |u: &serde_json::Value, k: &str| {
+            u.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().to_string()
+        };
+        let u64_of = |u: &serde_json::Value, k: &str| {
+            u.get(k).and_then(serde_json::Value::as_u64).unwrap_or_default()
+        };
+        let utxos = result
+            .get("utxos")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|u| AssetUtxo {
+                txid: str_of(u, "txid"),
+                vout: u64_of(u, "vout") as u32,
+                asset: str_of(u, "asset"),
+                amount_msat: u64_of(u, "amount").saturating_mul(1000),
+                address: str_of(u, "address"),
+                confirmations: u64_of(u, "confirmations") as u32,
+            })
+            .collect();
+        Ok(tonic::Response::new(ListAssetUtxosResponse { utxos }))
+    }
+
+
+    async fn list_asset_transactions(
+        &self,
+        _request: tonic::Request<ListAssetTransactionsRequest>,
+    ) -> Result<tonic::Response<ListAssetTransactionsResponse>, tonic::Status> {
+        let mut rpc = ClnRpc::new(&self.rpc_path)
+            .await
+            .map_err(|e| Status::new(Code::Internal, e.to_string()))?;
+        let result: serde_json::Value = rpc
+            .call_raw("assetchan-listtransactions", &serde_json::json!({}))
+            .await
+            .map_err(|e| internal_status("assetchan-listtransactions", e))?;
+        let transactions = result
+            .get("transactions")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|t| AssetWalletTx {
+                txid: t.get("txid").and_then(serde_json::Value::as_str).unwrap_or_default().to_string(),
+                blockheight: t.get("blockheight").and_then(serde_json::Value::as_u64).unwrap_or_default() as u32,
+                time: t.get("time").and_then(serde_json::Value::as_u64).unwrap_or_default(),
+                fee_msat: t
+                    .get("fee")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or_default()
+                    .saturating_mul(1000),
+                outputs: t
+                    .get("outputs")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|o| AssetTxOutput {
+                        asset: o.get("asset").and_then(serde_json::Value::as_str).unwrap_or_default().to_string(),
+                        amount_msat: o
+                            .get("amount")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or_default()
+                            .saturating_mul(1000),
+                        address: o.get("address").and_then(serde_json::Value::as_str).unwrap_or_default().to_string(),
+                    })
+                    .collect(),
+                amounts: t
+                    .get("amounts")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|a| AssetTxAmount {
+                        asset: a.get("asset").and_then(serde_json::Value::as_str).unwrap_or_default().to_string(),
+                        amount_msat: a
+                            .get("amount")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or_default()
+                            .saturating_mul(1000),
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(tonic::Response::new(ListAssetTransactionsResponse { transactions }))
+    }
+
 }
 
 fn quote_response_from_json(result: &serde_json::Value) -> QuoteAssetInvoiceResponse {
@@ -172,4 +381,17 @@ fn quote_response_from_json(result: &serde_json::Value) -> QuoteAssetInvoiceResp
             .unwrap_or_default(),
         tiers,
     }
+}
+
+/// assetchan.py counts in the asset's base units; the wire (and every
+/// amount_msat here) uses 1000 msat per unit, so a fraction of a unit
+/// can't be sent.
+fn whole_units(amount_msat: u64) -> Result<u64, Status> {
+    if amount_msat == 0 || amount_msat % 1000 != 0 {
+        return Err(Status::new(
+            Code::InvalidArgument,
+            format!("amount_msat {amount_msat} is not a positive whole number of asset units (1000 msat each)"),
+        ));
+    }
+    Ok(amount_msat / 1000)
 }
