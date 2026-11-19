@@ -32,9 +32,7 @@ use config::Config;
 // node lifecycle events below - is attributable to a request. Each call
 // logs "request" on arrival and "ok"/"failed" when it completes.
 fn request_span<B>(request: &http::Request<B>) -> tracing::Span {
-    let conn = request
-        .extensions()
-        .get::<TlsConnectInfo<TcpConnectInfo>>();
+    let conn = request.extensions().get::<TlsConnectInfo<TcpConnectInfo>>();
     let peer = conn
         .and_then(|c| c.get_ref().remote_addr())
         .map(|a| a.to_string())
@@ -82,6 +80,54 @@ fn log_eos(trailers: Option<&http::HeaderMap>, stream_duration: Duration, _span:
     }
 }
 
+// Startup snapshot of what ListAssets will offer: each SUPPORTED_ASSETS
+// entry with its price pair, matched the same way assets_service.rs does
+// (pair.to_asset == asset id). Prices are a live DB setting (`ember-cli
+// set-price-pair`), so this is only what they were at boot.
+async fn log_supported_assets(config: &Config, registry: &Registry) {
+    let pairs = match registry.list_price_pairs().await {
+        Ok(pairs) => pairs,
+        Err(e) => {
+            tracing::warn!(error = %e, "listing price pairs for startup log");
+            Vec::new()
+        }
+    };
+    if config.supported_assets.is_empty() {
+        tracing::warn!("no supported assets (SUPPORTED_ASSETS is empty)");
+    }
+    for asset in &config.supported_assets {
+        match pairs.iter().find(|p| p.to_asset == asset.id) {
+            Some(p) => tracing::info!(
+                symbol = %asset.symbol,
+                name = %asset.name,
+                id = %asset.id,
+                precision = asset.precision,
+                from_asset = %p.from_asset,
+                rate_ppm = p.rate_ppm,
+                fee_base_msat = p.fee_base_msat,
+                "supported asset"
+            ),
+            None => tracing::warn!(
+                symbol = %asset.symbol,
+                name = %asset.name,
+                id = %asset.id,
+                precision = asset.precision,
+                "supported asset has no price pair (ember-cli set-price-pair)"
+            ),
+        }
+    }
+    for p in &pairs {
+        if !config.supported_assets.iter().any(|a| a.id == p.to_asset) {
+            tracing::warn!(
+                to_asset = %p.to_asset,
+                from_asset = %p.from_asset,
+                rate_ppm = p.rate_ppm,
+                "price pair for an asset not in SUPPORTED_ASSETS"
+            );
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Local-dev convenience: loads env vars from dev/.env if present (see
@@ -109,6 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let registry = Registry::connect(&config.database_url).await?;
     registry.migrate().await?;
+    log_supported_assets(&config, &registry).await;
     let ca = registry.load_or_create_ca().await?;
 
     let channels = Arc::new(if config.disable_mtls {
