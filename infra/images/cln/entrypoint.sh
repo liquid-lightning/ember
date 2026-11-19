@@ -13,6 +13,7 @@ set -euo pipefail
 : "${PRICETIERS_PAIRS:=}"
 : "${ASSETCHAN_ASSETS:=}"
 : "${ASSETCHAN_ELEMENTS_WALLET:=}"
+: "${CLN_ALIAS:=}"
 
 PLUGIN_DIR=/usr/local/libexec/c-lightning/plugins
 
@@ -62,6 +63,12 @@ bitcoin-rpcport=${BITCOIN_RPCPORT}
 bitcoin-rpcuser=${BITCOIN_RPCUSER}
 bitcoin-rpcpassword=${BITCOIN_RPCPASSWORD}
 EOF
+
+# The node's public name in gossip (what wallets/explorers show for it);
+# unset = lightningd's own random adjective+noun. Max 32 bytes.
+if [ -n "${CLN_ALIAS}" ]; then
+    echo "alias=${CLN_ALIAS}" >> "${conf_file}"
+fi
 
 # Loaded unconditionally on every node, payer or provider: assetswap-plugin's
 # htlc_accepted hook (plugins/assetswap-plugin/src/htlc.rs) is what makes
