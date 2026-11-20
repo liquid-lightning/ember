@@ -14,7 +14,8 @@ use proto::ember::assets::v1::{
     Asset, AssetBalance, AssetInvoiceRequest, AssetInvoiceResponse, AssetPrice, AssetQuoteTier,
     AssetUtxo, GetAssetBalancesRequest, GetAssetBalancesResponse, GetSwapServiceRequest,
     GetSwapServiceResponse, ListAssetUtxosRequest, ListAssetUtxosResponse, AssetTxAmount, AssetTxOutput, AssetWalletTx,
-    ListAssetTransactionsRequest, ListAssetTransactionsResponse, ListAssetsRequest,
+    ListAssetTransactionsRequest, ListAssetTransactionsResponse, ClaimFaucetRequest,
+    ClaimFaucetResponse, GetFaucetRequest, GetFaucetResponse, ListAssetsRequest,
     ListAssetsResponse, NewAssetAddressRequest, NewAssetAddressResponse, OpenAssetChannelRequest,
     OpenAssetChannelResponse, PayAssetInvoiceRequest, PayAssetInvoiceResponse,
     QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse, SendAssetRequest, SendAssetResponse,
@@ -25,7 +26,10 @@ use tonic::{Code, Request, Response, Status};
 
 use crate::config::Config;
 use crate::node_resolver::NodeResolver;
-use domain::registry::Registry;
+use domain::registry::{FaucetAsset, FaucetReservation, NodeRecord, Registry};
+use proto::cln::node_client::NodeClient;
+
+use crate::faucet;
 
 pub struct AssetsService {
     resolver: NodeResolver,
@@ -49,6 +53,46 @@ impl AssetsService {
         let (_, channel) = self.resolver.resolve(request).await?;
         Ok(AssetSwapClient::new(channel))
     }
+
+    /// Whether the faucet cooldown skips this node: listed in
+    /// `faucet_exempt_nodes` by its ember id or by its public key (what
+    /// the app shows as Node ID - fetched only when the list isn't empty).
+    async fn faucet_exempt(&self, record: &NodeRecord, channel: &Channel) -> Result<bool, Status> {
+        let exempt = self.registry.list_faucet_exempt().await.map_err(db_err)?;
+        if exempt.is_empty() {
+            return Ok(false);
+        }
+        if exempt.iter().any(|n| n.eq_ignore_ascii_case(&record.id.to_string())) {
+            return Ok(true);
+        }
+        let info = NodeClient::new(channel.clone())
+            .getinfo(proto::cln::GetinfoRequest {})
+            .await?
+            .into_inner();
+        let pubkey = hex::encode(info.id);
+        Ok(exempt.iter().any(|n| n.eq_ignore_ascii_case(&pubkey)))
+    }
+
+    /// The faucet's payout for `asset`, in msat.
+    fn faucet_amount_msat(faucet: &FaucetAsset) -> u64 {
+        if faucet.asset == "lbtc" {
+            faucet::LBTC_FAUCET_AMOUNT_SAT * 1000
+        } else {
+            (faucet.amount_base_units as u64).saturating_mul(1000)
+        }
+    }
+}
+
+fn db_err(e: sqlx::Error) -> Status {
+    tracing::error!(error = %e, "faucet database call");
+    Status::internal("faucet database call failed")
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
 }
 
 /// assetswap-plugin's own `assetinvoice` RPC wrapper format
@@ -215,6 +259,131 @@ impl Assets for AssetsService {
         Ok(Response::new(NewAssetAddressResponse {
             address: result.address,
         }))
+    }
+
+    async fn get_faucet(
+        &self,
+        request: Request<GetFaucetRequest>,
+    ) -> Result<Response<GetFaucetResponse>, Status> {
+        let (record, channel) = self.resolver.resolve(&request).await?;
+        let asset = request.into_inner().asset;
+        let Some(faucet) = self.registry.faucet_asset(&asset).await.map_err(db_err)? else {
+            return Ok(Response::new(GetFaucetResponse::default()));
+        };
+        let unlimited = self.faucet_exempt(&record, &channel).await?;
+        let next_claim_at = match self
+            .registry
+            .last_faucet_claim(&record.id.to_string(), &asset)
+            .await
+            .map_err(db_err)?
+        {
+            Some(last) if !unlimited && last + faucet.interval_secs > unix_now() => {
+                (last + faucet.interval_secs) as u64
+            }
+            _ => 0,
+        };
+        // Best effort: an unreadable balance just isn't shown.
+        let balance = if asset == "lbtc" {
+            faucet::lbtc_balance(&self.config.lbtc_faucet_url).await.map(|sat| sat * 1000)
+        } else if let Some(rpc) = &self.config.faucet_elements {
+            faucet::asset_balance(rpc, &asset).await.map(|u| u.saturating_mul(1000))
+        } else {
+            Err("no faucet wallet configured".to_string())
+        };
+        if let Err(e) = &balance {
+            tracing::warn!(%asset, error = %e, "reading the faucet balance");
+        }
+        Ok(Response::new(GetFaucetResponse {
+            enabled: true,
+            amount_msat: Self::faucet_amount_msat(&faucet),
+            balance_msat: balance.ok(),
+            interval_secs: faucet.interval_secs as u64,
+            next_claim_at,
+            unlimited,
+        }))
+    }
+
+    async fn claim_faucet(
+        &self,
+        request: Request<ClaimFaucetRequest>,
+    ) -> Result<Response<ClaimFaucetResponse>, Status> {
+        let (record, channel) = self.resolver.resolve(&request).await?;
+        let asset = request.into_inner().asset;
+        let faucet = self
+            .registry
+            .faucet_asset(&asset)
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| Status::not_found("no faucet for this asset"))?;
+        if asset != "lbtc" && self.config.faucet_elements.is_none() {
+            return Err(Status::failed_precondition("the asset faucet wallet isn't configured"));
+        }
+        let unlimited = self.faucet_exempt(&record, &channel).await?;
+        let node = record.id.to_string();
+        let now = unix_now();
+        // Reserve first, pay second: two concurrent claims can't both pay.
+        let previous = match self
+            .registry
+            .reserve_faucet_claim(&node, &asset, now, faucet.interval_secs, unlimited)
+            .await
+            .map_err(db_err)?
+        {
+            FaucetReservation::Reserved { previous } => previous,
+            FaucetReservation::TooSoon { next_claim_at } => {
+                return Err(Status::failed_precondition(format!(
+                    "already claimed: next claim at {next_claim_at}"
+                )));
+            }
+        };
+
+        let payout = async {
+            // To the caller's own node: its asset wallet for an issued
+            // asset, CLN's wallet for L-BTC.
+            if asset == "lbtc" {
+                let address = NodeClient::new(channel.clone())
+                    .new_addr(proto::cln::NewaddrRequest { addresstype: None })
+                    .await?
+                    .into_inner()
+                    .bech32
+                    .ok_or_else(|| Status::internal("newaddr returned no address"))?;
+                let txid = faucet::send_lbtc(&self.config.lbtc_faucet_url, &address)
+                    .await
+                    .map_err(Status::unavailable)?;
+                Ok::<_, Status>((txid, address))
+            } else {
+                let address = AssetSwapClient::new(channel.clone())
+                    .new_asset_address(proto::cln::assetswap::v1::NewAssetAddressRequest {})
+                    .await?
+                    .into_inner()
+                    .address;
+                let rpc = self.config.faucet_elements.as_ref().expect("checked above");
+                let txid = faucet::send_asset(rpc, &asset, faucet.amount_base_units as u64, &address)
+                    .await
+                    .map_err(Status::unavailable)?;
+                Ok((txid, address))
+            }
+        }
+        .await;
+
+        match payout {
+            Ok((txid, address)) => {
+                tracing::info!(%node, %asset, %txid, %address, "faucet claim paid");
+                Ok(Response::new(ClaimFaucetResponse {
+                    txid,
+                    amount_msat: Self::faucet_amount_msat(&faucet),
+                    address,
+                    next_claim_at: if unlimited { 0 } else { (now + faucet.interval_secs) as u64 },
+                }))
+            }
+            Err(status) => {
+                tracing::warn!(%node, %asset, error = %status.message(), "faucet claim failed");
+                // Nothing was paid: the node may try again right away.
+                if let Err(e) = self.registry.restore_faucet_claim(&node, &asset, previous).await {
+                    tracing::error!(%node, %asset, error = %e, "restoring the faucet claim");
+                }
+                Err(status)
+            }
+        }
     }
 
     async fn list_asset_transactions(

@@ -78,6 +78,22 @@ spec:
                 secretKeyRef:
                   name: ember-database
                   key: url
+            # Testnet faucet (`ember-cli set-faucet`): issued assets are
+            # paid from elementsd's FAUCET_ELEMENTS_WALLET ("faucet" by
+            # default), reached with the same credentials every node uses.
+            # L-BTC comes from liquidtestnet.com (LBTC_FAUCET_URL).
+            - name: FAUCET_ELEMENTS_RPCCONNECT
+              valueFrom:
+                secretKeyRef: {name: bitcoind-credentials, key: rpcconnect, optional: true}
+            - name: FAUCET_ELEMENTS_RPCPORT
+              valueFrom:
+                secretKeyRef: {name: bitcoind-credentials, key: rpcport, optional: true}
+            - name: FAUCET_ELEMENTS_RPCUSER
+              valueFrom:
+                secretKeyRef: {name: bitcoind-credentials, key: rpcuser, optional: true}
+            - name: FAUCET_ELEMENTS_RPCPASSWORD
+              valueFrom:
+                secretKeyRef: {name: bitcoind-credentials, key: rpcpassword, optional: true}
 ---
 apiVersion: v1
 kind: Service

@@ -2,6 +2,7 @@ mod assets_service;
 mod auth;
 mod channel_cache;
 mod config;
+mod faucet;
 mod idle_reaper;
 mod internal_http;
 mod node_proxy;

@@ -38,6 +38,16 @@ pub const DEFAULT_ASSET_PRECISION: u32 = 8;
 /// Liquid's own maximum asset precision.
 const MAX_ASSET_PRECISION: u32 = 8;
 
+/// elementsd JSON-RPC access to one wallet.
+#[derive(Clone)]
+pub struct ElementsRpcConfig {
+    /// e.g. `http://elementsd.ember-nodes.svc.cluster.local:7041`
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    pub wallet: String,
+}
+
 pub struct Config {
     pub environment: Environment,
     pub disable_mtls: bool,
@@ -60,6 +70,12 @@ pub struct Config {
     /// Assets `ListAssets` offers — empty (the default) until
     /// `SUPPORTED_ASSETS` is actually set to something.
     pub supported_assets: Vec<SupportedAsset>,
+    /// elementsd wallet the testnet faucet pays issued assets from
+    /// (`FAUCET_ELEMENTS_*`); `None` = issued-asset faucets can't pay out.
+    pub faucet_elements: Option<ElementsRpcConfig>,
+    /// liquidtestnet.com's faucet API the L-BTC faucet asks
+    /// (`LBTC_FAUCET_URL`).
+    pub lbtc_faucet_url: String,
     /// Hostnames the public listener's own TLS certificate covers (see
     /// `main.rs`'s `ServerTlsConfig`) — whatever DNS name mobile clients
     /// and `ember-client` actually dial.
@@ -122,8 +138,28 @@ impl Config {
             idle_reap_interval: duration_secs_env("IDLE_REAP_INTERVAL_SECS", 60)?,
             node_wake_timeout: duration_secs_env("NODE_WAKE_TIMEOUT_SECS", 30)?,
             supported_assets: parse_supported_assets(&or_default("SUPPORTED_ASSETS", ""))?,
+            faucet_elements: faucet_elements_from_env(),
+            lbtc_faucet_url: or_default("LBTC_FAUCET_URL", "https://liquidtestnet.com/api/faucet"),
         })
     }
+}
+
+/// The faucet wallet's elementsd RPC: FAUCET_ELEMENTS_RPCCONNECT/_RPCPORT/
+/// _RPCUSER/_RPCPASSWORD (the same values every node's bitcoind-credentials
+/// secret holds) plus FAUCET_ELEMENTS_WALLET, "faucet" by default. All four
+/// connection values must be set, else there is no asset faucet.
+fn faucet_elements_from_env() -> Option<ElementsRpcConfig> {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    Some(ElementsRpcConfig {
+        url: format!(
+            "http://{}:{}",
+            var("FAUCET_ELEMENTS_RPCCONNECT")?,
+            var("FAUCET_ELEMENTS_RPCPORT")?
+        ),
+        user: var("FAUCET_ELEMENTS_RPCUSER")?,
+        password: var("FAUCET_ELEMENTS_RPCPASSWORD")?,
+        wallet: or_default("FAUCET_ELEMENTS_WALLET", "faucet"),
+    })
 }
 
 fn required(key: &str) -> Result<String, String> {

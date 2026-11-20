@@ -130,6 +130,9 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `IDLE_REAP_INTERVAL_SECS` | no | `60` | How often the idle reaper checks for idle nodes. The idle timeout itself is a live DB setting - see `ember-cli set-idle-timeout`. |
 | `NODE_WAKE_TIMEOUT_SECS` | no | `30` | How long to wait for a woken node's pod to become ready before failing the triggering call. |
 | `SUPPORTED_ASSETS` | no | (none) | Comma-separated `id:symbol:name[:precision]` entries `ListAssets` offers (`precision` = decimal places, default 8). The swap service's own node_id/addr (connect-by-default) is a live DB setting now, not an env var - see `ember-cli set-swap-service` in "Testing cross-asset payments locally" above. |
+| `FAUCET_ELEMENTS_RPCCONNECT`, `FAUCET_ELEMENTS_RPCPORT`, `FAUCET_ELEMENTS_RPCUSER`, `FAUCET_ELEMENTS_RPCPASSWORD` | no | (none) | elementsd RPC for the testnet asset faucet; all four needed, else issued-asset faucets can't pay out. Faucets themselves are DB-managed: `ember-cli set-faucet`/`delete-faucet`/`list-faucets`, cooldown exemptions via `add-faucet-exempt`/`remove-faucet-exempt`/`list-faucet-exempt`. |
+| `FAUCET_ELEMENTS_WALLET` | no | `faucet` | elementsd wallet the asset faucet pays from. |
+| `LBTC_FAUCET_URL` | no | `https://liquidtestnet.com/api/faucet` | Faucet API the L-BTC faucet asks (always sends 100 000 sats). |
 | `LISTEN_ADDR` | no | `0.0.0.0:50051` | Address the gRPC service listens on. |
 | `METRICS_ADDR` | no | `0.0.0.0:9090` | Address the Prometheus metrics endpoint listens on. |
 | `INTERNAL_ADDR` | no | `0.0.0.0:8080` | Plain-HTTP, cluster-internal listener node plugins poll price pairs from (`GET /v1/price-pairs`). |
