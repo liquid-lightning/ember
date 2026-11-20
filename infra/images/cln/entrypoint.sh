@@ -14,6 +14,10 @@ set -euo pipefail
 : "${ASSETCHAN_ASSETS:=}"
 : "${ASSETCHAN_ELEMENTS_WALLET:=}"
 : "${CLN_ALIAS:=}"
+: "${CLN_DUAL_FUND:=1}"
+: "${DUAL_FUND_MATCH_PERCENT:=0}"
+: "${DUAL_FUND_MAX_SAT:=}"
+: "${DUAL_FUND_MAX_ASSET_UNITS:=}"
 
 PLUGIN_DIR=/usr/local/libexec/c-lightning/plugins
 
@@ -151,6 +155,39 @@ if [ -n "${ASSETCHAN_ASSETS}" ]; then
         IFS="${old_ifs}"
         [ -n "${ASSETCHAN_ELEMENTS_WALLET}" ] && \
             echo "assetchan-elements-wallet=${ASSETCHAN_ELEMENTS_WALLET}"
+    } >> "${conf_file}"
+fi
+
+# Dual-funded channels (open_channel2), on every node: a user's node opens
+# its channels to the swap service this way (fundchannel picks it whenever
+# both sides offer it; assetchan-open with dual_fund), so the swap service
+# can put funds in too. CLN_DUAL_FUND=0 turns it off.
+if [ "${CLN_DUAL_FUND}" != "0" ]; then
+    echo "experimental-dual-fund" >> "${conf_file}"
+fi
+
+# The swap service (cln-swap) only: put into a channel a user opens to it
+# DUAL_FUND_MATCH_PERCENT percent of what the user puts in (100 = as much),
+# so both sides can pay straight away. L-BTC channels: the funder plugin
+# from this node's CLN wallet (match policy, no lease needed); asset
+# channels: assetchan.py from its elementsd wallet, in the channel's asset.
+# DUAL_FUND_MAX_SAT / DUAL_FUND_MAX_ASSET_UNITS cap one channel's share.
+case "${DUAL_FUND_MATCH_PERCENT}" in
+    '' | *[!0-9]*) echo "DUAL_FUND_MATCH_PERCENT must be a number, got ${DUAL_FUND_MATCH_PERCENT@Q}" >&2; exit 1 ;;
+esac
+if [ "${DUAL_FUND_MATCH_PERCENT}" -gt 0 ]; then
+    {
+        echo "funder-policy=match"
+        echo "funder-policy-mod=${DUAL_FUND_MATCH_PERCENT}"
+        echo "funder-fuzz-percent=0"
+        echo "funder-lease-requests-only=false"
+        [ -n "${DUAL_FUND_MAX_SAT}" ] && echo "funder-per-channel-max=${DUAL_FUND_MAX_SAT}sat"
+        if [ -n "${ASSETCHAN_ASSETS}" ]; then
+            echo "assetchan-dual-fund-match=${DUAL_FUND_MATCH_PERCENT}"
+            [ -n "${DUAL_FUND_MAX_ASSET_UNITS}" ] && \
+                echo "assetchan-dual-fund-max=${DUAL_FUND_MAX_ASSET_UNITS}"
+        fi
+        true
     } >> "${conf_file}"
 fi
 

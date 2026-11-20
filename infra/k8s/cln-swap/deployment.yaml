@@ -113,6 +113,17 @@ spec:
             # default), so this must name one explicitly.
             - name: ASSETCHAN_ELEMENTS_WALLET
               value: "faucet"
+            # Users open their channels to this node dual-funded
+            # (open_channel2): it puts in as much as the user does, so both
+            # sides can pay straight away - L-BTC from its CLN wallet
+            # (funder plugin), an asset from the elementsd wallet above
+            # (assetchan.py). The caps bound one channel's share.
+            - name: DUAL_FUND_MATCH_PERCENT
+              value: "100"
+            - name: DUAL_FUND_MAX_SAT
+              value: "10000000"
+            - name: DUAL_FUND_MAX_ASSET_UNITS
+              value: "100000000000"
           ports:
             - name: p2p
               containerPort: 19735

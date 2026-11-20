@@ -7,7 +7,8 @@
 # that fork's own root Dockerfile, which is itself the real recipe upstream CLN
 # images are built from.
 #
-#   git@github.com:MarkCherepovskyi/lightning.git, branch liquid-evm-swap
+#   git@github.com:MarkCherepovskyi/lightning.git, branch liquid-evm-swap-dual-fund
+#   (liquid-evm-swap plus dual-funded channels on Liquid, asset channels too)
 #
 # One shared image for every role (ordinary per-user nodes AND the swap-service
 # node, infra/k8s/cln-swap/) -- which plugins actually load is runtime config
@@ -35,7 +36,7 @@
 # full clone+submodules+build of lightningd plus both Rust plugins from this exact
 # pinned commit).
 
-ARG LIGHTNING_FORK_COMMIT=d94f2db6e149cc623ccfdc4121050ae28da61fa9
+ARG LIGHTNING_FORK_COMMIT=70bb028941c1ea84882299e141dc2c07c4ac1c65
 ARG ELEMENTS_VERSION=23.3.4
 
 # --- elements-cli: the fork's bcli plugin invokes this (not bitcoin-cli) once
@@ -223,6 +224,7 @@ COPY --from=builder      /tmp/lightning_install/       /usr/local/
 # a package import, so it has to land in the same directory as assetchan.py --
 # Python puts a script's own directory on sys.path automatically.
 COPY --from=builder      /opt/lightningd/contrib/assetchan/assetchan.py /opt/lightningd/contrib/assetchan/elements.py \
+                          /opt/lightningd/contrib/assetchan/pset.py \
                           /usr/local/libexec/c-lightning/plugins/
 # A standard pyln-client CLN plugin; installed from this same checkout's vendored
 # contrib/pyln-client, not PyPI, so the version actually matches this commit's own

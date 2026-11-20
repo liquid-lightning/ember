@@ -474,6 +474,7 @@ impl Assets for AssetsService {
                 amount_msat: req.amount_msat,
                 fee_reserve_sat: req.fee_reserve_sat,
                 announce: req.announce,
+                dual_fund: req.dual_fund,
             })
             .await?
             .into_inner();

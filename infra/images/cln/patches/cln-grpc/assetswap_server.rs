@@ -234,6 +234,14 @@ impl AssetSwap for Server {
             "asset": req.asset,
             "announce": req.announce,
         });
+        // Only when asked: an assetchan.py without dual funding doesn't
+        // know the parameter.
+        if req.dual_fund {
+            params
+                .as_object_mut()
+                .expect("object literal above")
+                .insert("dual_fund".to_string(), serde_json::Value::Bool(true));
+        }
         if let Some(reserve) = req.fee_reserve_sat {
             params
                 .as_object_mut()
