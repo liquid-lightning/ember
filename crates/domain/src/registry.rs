@@ -41,6 +41,28 @@ pub struct PricePair {
     pub fee_base_msat: i64,
 }
 
+/// One asset's testnet faucet (`faucet_assets`).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct FaucetAsset {
+    /// "lbtc" or an issued asset id.
+    pub asset: String,
+    /// What one claim pays out, in the asset's base units. Unused for
+    /// "lbtc" (liquidtestnet.com sends its own fixed amount).
+    pub amount_base_units: i64,
+    /// How long a node waits between two claims of this asset.
+    pub interval_secs: i64,
+}
+
+/// Outcome of [`Registry::reserve_faucet_claim`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaucetReservation {
+    /// The claim is recorded; `previous` is what to put back
+    /// ([`Registry::restore_faucet_claim`]) if paying it out fails.
+    Reserved { previous: Option<i64> },
+    /// Still cooling down: the next claim is allowed at this unix time.
+    TooSoon { next_claim_at: i64 },
+}
+
 pub struct NewNode<'a> {
     pub id: Uuid,
     pub user_id: &'a str,
@@ -325,6 +347,132 @@ impl Registry {
         Ok(res.rows_affected() > 0)
     }
 
+    pub async fn faucet_asset(&self, asset: &str) -> Result<Option<FaucetAsset>, sqlx::Error> {
+        sqlx::query_as("SELECT asset, amount_base_units, interval_secs FROM faucet_assets WHERE asset = $1")
+            .bind(asset)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    pub async fn list_faucet_assets(&self) -> Result<Vec<FaucetAsset>, sqlx::Error> {
+        sqlx::query_as("SELECT asset, amount_base_units, interval_secs FROM faucet_assets ORDER BY asset")
+            .fetch_all(&self.pool)
+            .await
+    }
+
+    /// What `ember-cli set-faucet` calls. Replaces the asset's existing
+    /// settings.
+    pub async fn set_faucet_asset(&self, faucet: &FaucetAsset) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO faucet_assets (asset, amount_base_units, interval_secs) VALUES ($1, $2, $3)
+             ON CONFLICT (asset) DO UPDATE SET amount_base_units = $2, interval_secs = $3",
+        )
+        .bind(&faucet.asset)
+        .bind(faucet.amount_base_units)
+        .bind(faucet.interval_secs)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// What `ember-cli delete-faucet` calls. Returns whether it existed.
+    pub async fn delete_faucet_asset(&self, asset: &str) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query("DELETE FROM faucet_assets WHERE asset = $1")
+            .bind(asset)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn list_faucet_exempt(&self) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar("SELECT node_id FROM faucet_exempt_nodes ORDER BY node_id")
+            .fetch_all(&self.pool)
+            .await
+    }
+
+    /// What `ember-cli add-faucet-exempt` calls. Returns whether it was new.
+    pub async fn add_faucet_exempt(&self, node_id: &str) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query("INSERT INTO faucet_exempt_nodes (node_id) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(node_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    /// What `ember-cli remove-faucet-exempt` calls. Returns whether it existed.
+    pub async fn remove_faucet_exempt(&self, node_id: &str) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query("DELETE FROM faucet_exempt_nodes WHERE node_id = $1")
+            .bind(node_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    /// Unix time a node last claimed `asset`, if ever.
+    pub async fn last_faucet_claim(&self, node_id: &str, asset: &str) -> Result<Option<i64>, sqlx::Error> {
+        sqlx::query_scalar("SELECT claimed_at FROM faucet_claims WHERE node_id = $1 AND asset = $2")
+            .bind(node_id)
+            .bind(asset)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// Records a claim at `now` unless the node's last one is less than
+    /// `interval_secs` old (`exempt` skips that check). One statement, so
+    /// two concurrent claims can't both get through.
+    pub async fn reserve_faucet_claim(
+        &self,
+        node_id: &str,
+        asset: &str,
+        now: i64,
+        interval_secs: i64,
+        exempt: bool,
+    ) -> Result<FaucetReservation, sqlx::Error> {
+        let reserved: Option<(Option<i64>,)> = sqlx::query_as(
+            "WITH prev AS (SELECT claimed_at FROM faucet_claims WHERE node_id = $1 AND asset = $2)
+             INSERT INTO faucet_claims (node_id, asset, claimed_at) VALUES ($1, $2, $3)
+             ON CONFLICT (node_id, asset) DO UPDATE SET claimed_at = EXCLUDED.claimed_at
+                 WHERE $5 OR faucet_claims.claimed_at + $4 <= EXCLUDED.claimed_at
+             RETURNING (SELECT claimed_at FROM prev)",
+        )
+        .bind(node_id)
+        .bind(asset)
+        .bind(now)
+        .bind(interval_secs)
+        .bind(exempt)
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some((previous,)) = reserved {
+            return Ok(FaucetReservation::Reserved { previous });
+        }
+        let last = self.last_faucet_claim(node_id, asset).await?.unwrap_or(now);
+        Ok(FaucetReservation::TooSoon { next_claim_at: last + interval_secs })
+    }
+
+    /// Undoes [`Self::reserve_faucet_claim`] after a failed payout: back to
+    /// the previous claim time, or no claim at all.
+    pub async fn restore_faucet_claim(
+        &self,
+        node_id: &str,
+        asset: &str,
+        previous: Option<i64>,
+    ) -> Result<(), sqlx::Error> {
+        match previous {
+            Some(at) => sqlx::query("UPDATE faucet_claims SET claimed_at = $3 WHERE node_id = $1 AND asset = $2")
+                .bind(node_id)
+                .bind(asset)
+                .bind(at)
+                .execute(&self.pool)
+                .await?,
+            None => sqlx::query("DELETE FROM faucet_claims WHERE node_id = $1 AND asset = $2")
+                .bind(node_id)
+                .bind(asset)
+                .execute(&self.pool)
+                .await?,
+        };
+        Ok(())
+    }
+
     /// Total nodes currently provisioned, any phase - what `max_nodes` caps.
     pub async fn count_nodes(&self) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar("SELECT COUNT(*) FROM nodes")
@@ -509,6 +657,44 @@ mod tests {
         // Restore the documented default so other tests/manual runs against
         // this same database aren't left with a surprising value.
         registry.set_idle_timeout(900).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn faucet_claims_cool_down_unless_exempt_and_restore_undoes() {
+        let Some(database_url) = test_database_url() else {
+            eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
+            return;
+        };
+        let registry = Registry::connect(&database_url).await.unwrap();
+        registry.migrate().await.unwrap();
+        let node = format!("node-{}", Uuid::new_v4());
+        let asset = "test-faucet-asset";
+
+        // First claim: nothing before it.
+        assert_eq!(
+            registry.reserve_faucet_claim(&node, asset, 1_000, 60, false).await.unwrap(),
+            FaucetReservation::Reserved { previous: None }
+        );
+        // 30s later: still cooling down until 1_060.
+        assert_eq!(
+            registry.reserve_faucet_claim(&node, asset, 1_030, 60, false).await.unwrap(),
+            FaucetReservation::TooSoon { next_claim_at: 1_060 }
+        );
+        // Exempt: allowed anyway.
+        assert_eq!(
+            registry.reserve_faucet_claim(&node, asset, 1_031, 60, true).await.unwrap(),
+            FaucetReservation::Reserved { previous: Some(1_000) }
+        );
+        // A failed payout puts the previous claim back.
+        registry.restore_faucet_claim(&node, asset, Some(1_000)).await.unwrap();
+        assert_eq!(registry.last_faucet_claim(&node, asset).await.unwrap(), Some(1_000));
+        // Once the interval has passed, a claim goes through again.
+        assert_eq!(
+            registry.reserve_faucet_claim(&node, asset, 1_060, 60, false).await.unwrap(),
+            FaucetReservation::Reserved { previous: Some(1_000) }
+        );
+        registry.restore_faucet_claim(&node, asset, None).await.unwrap();
+        assert_eq!(registry.last_faucet_claim(&node, asset).await.unwrap(), None);
     }
 
     #[tokio::test]

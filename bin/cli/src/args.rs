@@ -142,6 +142,62 @@ pub enum Command {
         #[arg(long, env = "DATABASE_URL")]
         database_url: String,
     },
+    /// Sets (or replaces) the testnet faucet for `--asset` ("lbtc" or an
+    /// issued asset id): `--amount` whole units per claim (with the asset's
+    /// `--precision`, default 8), and `--interval` between two claims by
+    /// the same node, e.g. 90s, 30m, 24h, 7d (bare number = seconds).
+    /// Issued assets are paid from ember-server's elementsd faucet wallet;
+    /// "lbtc" comes from liquidtestnet.com, which always sends its own
+    /// 100 000 sats - `--amount` isn't used for it. Talks to the database
+    /// directly; ember-server picks changes up on the next request.
+    SetFaucet {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long)]
+        asset: String,
+        /// Whole units per claim, e.g. 10 or 0.5. Required except for lbtc.
+        #[arg(long)]
+        amount: Option<String>,
+        #[arg(long, default_value_t = 8)]
+        precision: u32,
+        #[arg(long)]
+        interval: String,
+    },
+    /// Removes `--asset`'s faucet. Talks to the database directly.
+    DeleteFaucet {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long)]
+        asset: String,
+    },
+    /// Lists every faucet. Talks to the database directly.
+    ListFaucets {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+    },
+    /// Lets a node claim from every faucet without waiting: `--node-id` is
+    /// an ember node id or the node's public key (what the app shows as
+    /// Node ID). Talks to the database directly.
+    AddFaucetExempt {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long)]
+        node_id: String,
+    },
+    /// Puts a node back under the faucet cooldown. Talks to the database
+    /// directly.
+    RemoveFaucetExempt {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long)]
+        node_id: String,
+    },
+    /// Lists the nodes exempt from the faucet cooldown. Talks to the
+    /// database directly.
+    ListFaucetExempt {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+    },
 }
 
 impl Command {

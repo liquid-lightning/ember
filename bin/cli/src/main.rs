@@ -1,6 +1,7 @@
 mod args;
 mod client;
 mod cln;
+mod faucet;
 mod scheduler;
 
 use clap::Parser;
@@ -77,6 +78,31 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::ListPricePairs { database_url } => {
             return scheduler::list_price_pairs(database_url).await;
         }
+        Command::SetFaucet {
+            database_url,
+            asset,
+            amount,
+            precision,
+            interval,
+        } => {
+            return faucet::set_faucet(database_url, asset, amount.as_deref(), *precision, interval)
+                .await;
+        }
+        Command::DeleteFaucet { database_url, asset } => {
+            return faucet::delete_faucet(database_url, asset).await;
+        }
+        Command::ListFaucets { database_url } => return faucet::list_faucets(database_url).await,
+        Command::AddFaucetExempt {
+            database_url,
+            node_id,
+        } => return faucet::add_exempt(database_url, node_id).await,
+        Command::RemoveFaucetExempt {
+            database_url,
+            node_id,
+        } => return faucet::remove_exempt(database_url, node_id).await,
+        Command::ListFaucetExempt { database_url } => {
+            return faucet::list_exempt(database_url).await;
+        }
         _ => {}
     }
 
@@ -102,6 +128,12 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::SetSwapService { .. }
         | Command::SetPricePair { .. }
         | Command::DeletePricePair { .. }
-        | Command::ListPricePairs { .. } => unreachable!("handled before connecting"),
+        | Command::ListPricePairs { .. }
+        | Command::SetFaucet { .. }
+        | Command::DeleteFaucet { .. }
+        | Command::ListFaucets { .. }
+        | Command::AddFaucetExempt { .. }
+        | Command::RemoveFaucetExempt { .. }
+        | Command::ListFaucetExempt { .. } => unreachable!("handled before connecting"),
     }
 }
