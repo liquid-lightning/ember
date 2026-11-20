@@ -67,7 +67,10 @@ impl AssetSwap for Server {
         let mut rpc = ClnRpc::new(&self.rpc_path)
             .await
             .map_err(|e| Status::new(Code::Internal, e.to_string()))?;
-        let params = serde_json::json!({ "assetinvoice": req.wrapped });
+        let mut params = serde_json::json!({ "assetinvoice": req.wrapped });
+        if let Some(from_asset) = req.from_asset {
+            params["from_asset"] = serde_json::Value::String(from_asset);
+        }
         let result: serde_json::Value = rpc
             .call_raw("quoteassetinvoice", &params)
             .await

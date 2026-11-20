@@ -67,32 +67,68 @@ pub async fn set_price_pair(
     database_url: &str,
     from_asset: &str,
     to_asset: &str,
-    rate_ppm: u32,
-    fee_base_msat: u32,
+    rate_ppm: u64,
+    fee_base_msat: u64,
+    one_way: bool,
 ) -> Result<(), CliError> {
-    let registry = domain::registry::Registry::connect(database_url).await?;
-    registry.migrate().await?;
     if rate_ppm == 0 {
         return Err("--rate-ppm must be greater than 0".into());
+    }
+    if from_asset == to_asset {
+        return Err("--from-asset and --to-asset must differ".into());
     }
     let pair = domain::registry::PricePair {
         from_asset: from_asset.to_string(),
         to_asset: to_asset.to_string(),
-        rate_ppm: rate_ppm.into(),
-        fee_base_msat: fee_base_msat.into(),
+        rate_ppm: i64::try_from(rate_ppm).map_err(|_| "--rate-ppm is too large")?,
+        fee_base_msat: i64::try_from(fee_base_msat).map_err(|_| "--fee-base-msat is too large")?,
     };
-    registry.set_price_pair(&pair).await?;
-    println!("price pair set: {from_asset} -> {to_asset} at {rate_ppm} ppm + {fee_base_msat} msat");
+    let mut pairs = vec![pair.clone()];
+    if !one_way {
+        pairs.push(pair.reverse().ok_or("the reverse pair's rate or fee doesn't fit")?);
+    }
+    let registry = domain::registry::Registry::connect(database_url).await?;
+    registry.migrate().await?;
+    registry.set_price_pairs(&pairs).await?;
+    for p in &pairs {
+        println!(
+            "price pair set: {} -> {} at {} ppm + {} msat",
+            p.from_asset, p.to_asset, p.rate_ppm, p.fee_base_msat
+        );
+    }
+    if let [_, reverse] = pairs.as_slice() {
+        // Rounding up to a whole ppm costs precision when the reverse rate
+        // is small: say so rather than silently quoting a different price.
+        let exact = 1e12 / rate_ppm as f64;
+        let off = (reverse.rate_ppm as f64 - exact) / exact * 100.0;
+        if off >= 0.5 {
+            println!(
+                "warning: the reverse rate is {off:.1}% above the exact {exact:.3} ppm \
+                 (rate_ppm is a whole number)"
+            );
+        }
+    }
     Ok(())
 }
 
-pub async fn delete_price_pair(database_url: &str, to_asset: &str) -> Result<(), CliError> {
+pub async fn delete_price_pair(
+    database_url: &str,
+    from_asset: &str,
+    to_asset: &str,
+    one_way: bool,
+) -> Result<(), CliError> {
     let registry = domain::registry::Registry::connect(database_url).await?;
     registry.migrate().await?;
-    if registry.delete_price_pair(to_asset).await? {
-        println!("price pair for {to_asset} deleted");
-    } else {
-        println!("no price pair for {to_asset}");
+    let mut directions = vec![(from_asset, to_asset)];
+    if !one_way {
+        directions.push((to_asset, from_asset));
+    }
+    for (from, to) in directions {
+        if registry.delete_price_pair(from, to).await? {
+            println!("price pair {from} -> {to} deleted");
+        } else {
+            println!("no price pair {from} -> {to}");
+        }
     }
     Ok(())
 }

@@ -82,8 +82,8 @@ fn log_eos(trailers: Option<&http::HeaderMap>, stream_duration: Duration, _span:
 }
 
 // Startup snapshot of what ListAssets will offer: each SUPPORTED_ASSETS
-// entry with its price pair, matched the same way assets_service.rs does
-// (pair.to_asset == asset id). Prices are a live DB setting (`ember-cli
+// entry with its reference price pair, picked the same way assets_service.rs
+// does (to_asset == asset id, paid in L-BTC when there's such a pair). Prices are a live DB setting (`ember-cli
 // set-price-pair`), so this is only what they were at boot.
 async fn log_supported_assets(config: &Config, registry: &Registry) {
     let pairs = match registry.list_price_pairs().await {
@@ -97,7 +97,11 @@ async fn log_supported_assets(config: &Config, registry: &Registry) {
         tracing::warn!("no supported assets (SUPPORTED_ASSETS is empty)");
     }
     for asset in &config.supported_assets {
-        match pairs.iter().find(|p| p.to_asset == asset.id) {
+        match pairs
+            .iter()
+            .filter(|p| p.to_asset == asset.id)
+            .min_by_key(|p| p.from_asset != "lbtc")
+        {
             Some(p) => tracing::info!(
                 symbol = %asset.symbol,
                 name = %asset.name,
@@ -117,8 +121,13 @@ async fn log_supported_assets(config: &Config, registry: &Registry) {
             ),
         }
     }
+    // Either side of a pair may be an issued asset (a reverse pair buys
+    // L-BTC with one). L-BTC is always quotable, listed there or not.
     for p in &pairs {
-        if !config.supported_assets.iter().any(|a| a.id == p.to_asset) {
+        let unsupported = [&p.from_asset, &p.to_asset]
+            .into_iter()
+            .any(|id| id != "lbtc" && !config.supported_assets.iter().any(|a| &a.id == id));
+        if unsupported {
             tracing::warn!(
                 to_asset = %p.to_asset,
                 from_asset = %p.from_asset,

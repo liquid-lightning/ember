@@ -139,9 +139,12 @@ impl Assets for AssetsService {
                 symbol: a.symbol.clone(),
                 name: a.name.clone(),
                 precision: Some(a.precision),
+                // The asset's reference price: in L-BTC when there's such a
+                // pair, else whichever pair buys it first.
                 price: pairs
                     .iter()
-                    .find(|p| p.to_asset == a.id)
+                    .filter(|p| p.to_asset == a.id)
+                    .min_by_key(|p| p.from_asset != "lbtc")
                     .map(|p| AssetPrice {
                         from_asset: p.from_asset.clone(),
                         rate_ppm: p.rate_ppm as u64,
@@ -184,6 +187,7 @@ impl Assets for AssetsService {
         let result = client
             .quote_asset_invoice(proto::cln::assetswap::v1::QuoteAssetInvoiceRequest {
                 wrapped: req.wrapped,
+                from_asset: req.from_asset,
             })
             .await?
             .into_inner();

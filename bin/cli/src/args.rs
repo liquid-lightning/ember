@@ -111,9 +111,13 @@ pub enum Command {
         #[arg(long)]
         addr: Option<String>,
     },
-    /// Sets (or replaces) the quotable pair for `--to-asset`: how many msat
-    /// of `--from-asset` are required per 1_000_000 msat of `--to-asset`
-    /// (`--rate-ppm`), plus a flat `--fee-base-msat`. Every node's
+    /// Sets (or replaces) the quotable pair paying `--from-asset` for
+    /// `--to-asset`: how many msat of `--from-asset` are required per
+    /// 1_000_000 msat of `--to-asset` (`--rate-ppm`), plus a flat
+    /// `--fee-base-msat` of `--from-asset`. Also sets the reverse pair at
+    /// the same price (rate 1e12 / rate-ppm, fee converted, both rounded
+    /// up in the swap provider's favour) unless `--one-way`. Several assets
+    /// can pay for the same `--to-asset`, each its own pair. Every node's
     /// pricetiers-plugin polls these from ember-server - no node restart
     /// needed. Asset ids are opaque strings ("lbtc" for L-BTC). Talks to
     /// the database directly, not to ember-server's gRPC endpoint.
@@ -125,17 +129,25 @@ pub enum Command {
         #[arg(long)]
         to_asset: String,
         #[arg(long)]
-        rate_ppm: u32,
+        rate_ppm: u64,
         #[arg(long, default_value_t = 0)]
-        fee_base_msat: u32,
+        fee_base_msat: u64,
+        /// Leave the reverse pair (`--to-asset` paying for `--from-asset`)
+        /// as it is.
+        #[arg(long)]
+        one_way: bool,
     },
-    /// Removes the quotable pair for `--to-asset`. Talks to the database
-    /// directly.
+    /// Removes the pair paying `--from-asset` for `--to-asset`, and its
+    /// reverse unless `--one-way`. Talks to the database directly.
     DeletePricePair {
         #[arg(long, env = "DATABASE_URL")]
         database_url: String,
         #[arg(long)]
+        from_asset: String,
+        #[arg(long)]
         to_asset: String,
+        #[arg(long)]
+        one_way: bool,
     },
     /// Lists every quotable pair. Talks to the database directly.
     ListPricePairs {

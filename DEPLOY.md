@@ -614,6 +614,16 @@ $EMBER_CLI set-price-pair --database-url "$DATABASE_URL" \
   --from-asset lbtc --to-asset <asset-id> --rate-ppm 1000000
 ```
 
+`set-price-pair` writes both directions at once: paying L-BTC for the asset
+(`--rate-ppm` msat of `--from-asset` per 1 000 000 msat of `--to-asset`) and the
+reverse, paying the asset for L-BTC (1e12 / rate, rounded up in the swap
+service's favour). `--one-way` skips the reverse. Pairs are keyed by both
+assets, so several assets can each pay for L-BTC. For assets with the same
+precision, a price of `P` sat per unit is `--rate-ppm P*100` from L-BTC, or
+`--from-asset <asset-id> --to-asset lbtc --rate-ppm 100000000000000/P`.
+`list-price-pairs` shows what is set; `delete-price-pair --from-asset ...
+--to-asset ...` removes a pair and its reverse.
+
 ### 8c. Finish
 
 - Add the asset to `SUPPORTED_ASSETS` on ember-server and restart it.

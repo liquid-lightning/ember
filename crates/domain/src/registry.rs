@@ -31,14 +31,39 @@ pub struct NodeRecord {
     pub last_active_at: OffsetDateTime,
 }
 
-/// One quotable pair every node's pricetiers-plugin serves (see migration
-/// 0007). Same shape as the plugin's own `pricetiers-pair` option.
+/// One quotable pair every node's pricetiers-plugin serves (see migrations
+/// 0007 and 0009), keyed by (from_asset, to_asset). Same shape as the
+/// plugin's own `pricetiers-pair` option: `rate_ppm` msat of `from_asset`
+/// per 1_000_000 msat of `to_asset`, plus a flat `fee_base_msat` of
+/// `from_asset` per swap.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow, serde::Serialize)]
 pub struct PricePair {
     pub from_asset: String,
     pub to_asset: String,
     pub rate_ppm: i64,
     pub fee_base_msat: i64,
+}
+
+impl PricePair {
+    /// The opposite direction at the same price: paying `to_asset` for
+    /// `from_asset`. rate_ppm becomes 1e12 / rate_ppm, and the flat fee is
+    /// converted into the other asset at that price. Both round up, i.e.
+    /// in the swap provider's favour - a reverse rate of 16 ppm, say, can't
+    /// say "15.5". `None` for a rate that isn't positive, or a result that
+    /// doesn't fit.
+    pub fn reverse(&self) -> Option<PricePair> {
+        let rate = i128::from(self.rate_ppm);
+        if rate <= 0 || self.fee_base_msat < 0 {
+            return None;
+        }
+        let div_ceil = |n: i128| (n + rate - 1) / rate;
+        Some(PricePair {
+            from_asset: self.to_asset.clone(),
+            to_asset: self.from_asset.clone(),
+            rate_ppm: i64::try_from(div_ceil(1_000_000_000_000)).ok()?,
+            fee_base_msat: i64::try_from(div_ceil(i128::from(self.fee_base_msat) * 1_000_000)).ok()?,
+        })
+    }
 }
 
 /// One asset's testnet faucet (`faucet_assets`).
@@ -314,33 +339,45 @@ impl Registry {
 
     pub async fn list_price_pairs(&self) -> Result<Vec<PricePair>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT from_asset, to_asset, rate_ppm, fee_base_msat FROM price_pairs ORDER BY to_asset",
+            "SELECT from_asset, to_asset, rate_ppm, fee_base_msat FROM price_pairs
+             ORDER BY to_asset, from_asset",
         )
         .fetch_all(&self.pool)
         .await
     }
 
-    /// What `ember-cli set-price-pair` calls. Replaces any existing pair for
-    /// the same `to_asset`.
+    /// Sets (or replaces) one pair, keyed by (from_asset, to_asset).
     pub async fn set_price_pair(&self, pair: &PricePair) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO price_pairs (to_asset, from_asset, rate_ppm, fee_base_msat)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (to_asset) DO UPDATE
-             SET from_asset = $2, rate_ppm = $3, fee_base_msat = $4",
-        )
-        .bind(&pair.to_asset)
-        .bind(&pair.from_asset)
-        .bind(pair.rate_ppm)
-        .bind(pair.fee_base_msat)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        self.set_price_pairs(std::slice::from_ref(pair)).await
+    }
+
+    /// What `ember-cli set-price-pair` calls: sets (or replaces) every pair
+    /// in one transaction, so a pair and its reverse never disagree - every
+    /// node's pricetiers-plugin polls the table and could otherwise catch
+    /// it half-written.
+    pub async fn set_price_pairs(&self, pairs: &[PricePair]) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        for pair in pairs {
+            sqlx::query(
+                "INSERT INTO price_pairs (from_asset, to_asset, rate_ppm, fee_base_msat)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (from_asset, to_asset) DO UPDATE
+                 SET rate_ppm = $3, fee_base_msat = $4",
+            )
+            .bind(&pair.from_asset)
+            .bind(&pair.to_asset)
+            .bind(pair.rate_ppm)
+            .bind(pair.fee_base_msat)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
     }
 
     /// What `ember-cli delete-price-pair` calls. Returns whether a pair existed.
-    pub async fn delete_price_pair(&self, to_asset: &str) -> Result<bool, sqlx::Error> {
-        let res = sqlx::query("DELETE FROM price_pairs WHERE to_asset = $1")
+    pub async fn delete_price_pair(&self, from_asset: &str, to_asset: &str) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query("DELETE FROM price_pairs WHERE from_asset = $1 AND to_asset = $2")
+            .bind(from_asset)
             .bind(to_asset)
             .execute(&self.pool)
             .await?;
@@ -697,8 +734,32 @@ mod tests {
         assert_eq!(registry.last_faucet_claim(&node, asset).await.unwrap(), None);
     }
 
+    #[test]
+    fn price_pair_reverse_inverts_rate_and_converts_fee_rounding_up() {
+        let usdt_for_lbtc = PricePair {
+            from_asset: "usdt".into(),
+            to_asset: "lbtc".into(),
+            rate_ppm: 62_500_000_000, // 1 USDT = 1600 sat
+            fee_base_msat: 0,
+        };
+        let lbtc_for_usdt = usdt_for_lbtc.reverse().unwrap();
+        assert_eq!(lbtc_for_usdt.from_asset, "lbtc");
+        assert_eq!(lbtc_for_usdt.to_asset, "usdt");
+        assert_eq!(lbtc_for_usdt.rate_ppm, 16);
+        assert_eq!(lbtc_for_usdt.reverse().unwrap(), usdt_for_lbtc);
+
+        // 1 USDT = 1550 sat: 15.5 ppm can't be said, so 16 (provider's favour).
+        let p = PricePair { rate_ppm: 64_516_129_033, fee_base_msat: 1_000_000, ..usdt_for_lbtc };
+        let r = p.reverse().unwrap();
+        assert_eq!(r.rate_ppm, 16);
+        // 1_000_000 msat of USDT is worth 15.5 msat of L-BTC: rounded up.
+        assert_eq!(r.fee_base_msat, 16);
+
+        assert!(PricePair { rate_ppm: 0, ..r.clone() }.reverse().is_none());
+    }
+
     #[tokio::test]
-    async fn price_pairs_set_replaces_by_to_asset_and_delete_removes() {
+    async fn price_pairs_keyed_by_both_assets_set_replaces_and_delete_removes() {
         let Some(database_url) = test_database_url() else {
             eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
             return;
@@ -707,6 +768,7 @@ mod tests {
         registry.migrate().await.unwrap();
 
         let to_asset = format!("test-asset-{}", Uuid::new_v4());
+        let other_from = format!("test-asset-{}", Uuid::new_v4());
         let mut pair = PricePair {
             from_asset: "lbtc".into(),
             to_asset: to_asset.clone(),
@@ -716,19 +778,30 @@ mod tests {
         registry.set_price_pair(&pair).await.unwrap();
         pair.rate_ppm = 2_000_000;
         pair.fee_base_msat = 500;
-        registry.set_price_pair(&pair).await.unwrap();
+        // Same to_asset from another asset, plus the reverse: all coexist.
+        let second = PricePair { from_asset: other_from.clone(), ..pair.clone() };
+        let reverse = pair.reverse().unwrap();
+        registry
+            .set_price_pairs(&[pair.clone(), second.clone(), reverse.clone()])
+            .await
+            .unwrap();
 
         let ours: Vec<_> = registry
             .list_price_pairs()
             .await
             .unwrap()
             .into_iter()
-            .filter(|p| p.to_asset == to_asset)
+            .filter(|p| p.to_asset == to_asset || p.from_asset == to_asset)
             .collect();
-        assert_eq!(ours, vec![pair]);
+        assert_eq!(ours.len(), 3);
+        for p in [&pair, &second, &reverse] {
+            assert!(ours.contains(p), "missing {p:?}");
+        }
 
-        assert!(registry.delete_price_pair(&to_asset).await.unwrap());
-        assert!(!registry.delete_price_pair(&to_asset).await.unwrap());
+        assert!(registry.delete_price_pair("lbtc", &to_asset).await.unwrap());
+        assert!(!registry.delete_price_pair("lbtc", &to_asset).await.unwrap());
+        assert!(registry.delete_price_pair(&other_from, &to_asset).await.unwrap());
+        assert!(registry.delete_price_pair(&to_asset, "lbtc").await.unwrap());
     }
 
     #[tokio::test]

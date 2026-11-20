@@ -61,6 +61,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             to_asset,
             rate_ppm,
             fee_base_msat,
+            one_way,
         } => {
             return scheduler::set_price_pair(
                 database_url,
@@ -68,13 +69,16 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                 to_asset,
                 *rate_ppm,
                 *fee_base_msat,
+                *one_way,
             )
             .await;
         }
         Command::DeletePricePair {
             database_url,
+            from_asset,
             to_asset,
-        } => return scheduler::delete_price_pair(database_url, to_asset).await,
+            one_way,
+        } => return scheduler::delete_price_pair(database_url, from_asset, to_asset, *one_way).await,
         Command::ListPricePairs { database_url } => {
             return scheduler::list_price_pairs(database_url).await;
         }
