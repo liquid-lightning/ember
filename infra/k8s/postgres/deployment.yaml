@@ -45,10 +45,22 @@ spec:
       # logged nothing. The data dir must be writable by uid 999: k3s's
       # local-path provisioner creates volumes 0777, and fsGroup covers
       # provisioners that honour it.
+      #
+      # appArmorProfile: Unconfined - on Ubuntu 26.04 (AppArmor 5) the
+      # cri-containerd.apparmor.d profile only lets a process signal peers
+      # labelled exactly `cri-containerd.apparmor.d`, while the container's
+      # processes carry the stacked `cri-containerd.apparmor.d//&unconfined`
+      # label, so every kill() between Postgres's own processes fails with
+      # EPERM. Postgres wakes lock waiters and the checkpointer with signals:
+      # UPDATEs then wait forever, connections pile up to max_connections,
+      # and crash recovery dies with "could not signal for checkpoint:
+      # Permission denied". Needs Kubernetes 1.30+.
       securityContext:
         runAsUser: 999
         runAsGroup: 999
         fsGroup: 999
+        appArmorProfile:
+          type: Unconfined
       containers:
         - name: postgres
           image: postgres:17
