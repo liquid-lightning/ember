@@ -36,7 +36,7 @@
 # full clone+submodules+build of lightningd plus both Rust plugins from this exact
 # pinned commit).
 
-ARG LIGHTNING_FORK_COMMIT=e63b746303d4a69683d1886d7bd40603b56417ef
+ARG LIGHTNING_FORK_COMMIT=5c8a82500d801fa19514595e62e1d5eb6bf80c9c
 ARG ELEMENTS_VERSION=23.3.4
 
 # --- elements-cli: the fork's bcli plugin invokes this (not bitcoin-cli) once
