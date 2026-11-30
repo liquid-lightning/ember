@@ -18,6 +18,7 @@ set -euo pipefail
 : "${DUAL_FUND_MATCH_PERCENT:=0}"
 : "${DUAL_FUND_MAX_SAT:=}"
 : "${DUAL_FUND_MAX_ASSET_UNITS:=}"
+: "${CLN_ANNOUNCE_ADDR:=}"
 
 PLUGIN_DIR=/usr/local/libexec/c-lightning/plugins
 
@@ -189,6 +190,20 @@ if [ "${DUAL_FUND_MATCH_PERCENT}" -gt 0 ]; then
         fi
         true
     } >> "${conf_file}"
+fi
+
+# Public address(es) advertised in gossip so outside peers can reach this
+# node - bind-addr above is 0.0.0.0 (pod-internal), which lightningd never
+# announces. Comma-separated list, e.g. "203.0.113.10:19735" or
+# "dns:swap.example.com:19735,203.0.113.10:19735" (a hostname needs the
+# "dns:" prefix, else lightningd won't gossip it). Unset (the default for
+# every per-user node) = announce nothing. Only cln-swap sets it, and only
+# when its p2p port is exposed outside the cluster.
+if [ -n "${CLN_ANNOUNCE_ADDR}" ]; then
+    IFS=',' read -r -a _announce <<< "${CLN_ANNOUNCE_ADDR}"
+    for addr in "${_announce[@]}"; do
+        echo "announce-addr=${addr}" >> "${conf_file}"
+    done
 fi
 
 exec /entrypoint.sh --conf="${conf_file}" "$@"
