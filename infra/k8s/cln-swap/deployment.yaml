@@ -124,6 +124,8 @@ spec:
               value: "10000000"
             - name: DUAL_FUND_MAX_ASSET_UNITS
               value: "100000000000"
+            - name: CLN_ANNOUNCE_ADDR
+              value: "api.liqhtning.net:19735"
           ports:
             - name: p2p
               containerPort: 19735
