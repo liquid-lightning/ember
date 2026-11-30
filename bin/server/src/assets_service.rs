@@ -12,13 +12,14 @@ use proto::cln::assetswap::v1::asset_swap_client::AssetSwapClient;
 use proto::ember::assets::v1::assets_server::Assets;
 use proto::ember::assets::v1::{
     Asset, AssetBalance, AssetInvoiceRequest, AssetInvoiceResponse, AssetPrice, AssetQuoteTier,
-    AssetUtxo, GetAssetBalancesRequest, GetAssetBalancesResponse, GetSwapServiceRequest,
-    GetSwapServiceResponse, ListAssetUtxosRequest, ListAssetUtxosResponse, AssetTxAmount, AssetTxOutput, AssetWalletTx,
-    ListAssetTransactionsRequest, ListAssetTransactionsResponse, ClaimFaucetRequest,
-    ClaimFaucetResponse, GetFaucetRequest, GetFaucetResponse, ListAssetsRequest,
-    ListAssetsResponse, NewAssetAddressRequest, NewAssetAddressResponse, OpenAssetChannelRequest,
-    OpenAssetChannelResponse, PayAssetInvoiceRequest, PayAssetInvoiceResponse,
-    QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse, SendAssetRequest, SendAssetResponse,
+    AssetTxAmount, AssetTxOutput, AssetUtxo, AssetWalletTx, ClaimFaucetRequest,
+    ClaimFaucetResponse, GetAssetBalancesRequest, GetAssetBalancesResponse, GetFaucetRequest,
+    GetFaucetResponse, GetSwapServiceRequest, GetSwapServiceResponse, ListAssetTransactionsRequest,
+    ListAssetTransactionsResponse, ListAssetUtxosRequest, ListAssetUtxosResponse,
+    ListAssetsRequest, ListAssetsResponse, NewAssetAddressRequest, NewAssetAddressResponse,
+    OpenAssetChannelRequest, OpenAssetChannelResponse, PayAssetInvoiceRequest,
+    PayAssetInvoiceResponse, QuoteAssetInvoiceRequest, QuoteAssetInvoiceResponse, SendAssetRequest,
+    SendAssetResponse,
 };
 use serde::Deserialize;
 use tonic::transport::Channel;
@@ -62,7 +63,10 @@ impl AssetsService {
         if exempt.is_empty() {
             return Ok(false);
         }
-        if exempt.iter().any(|n| n.eq_ignore_ascii_case(&record.id.to_string())) {
+        if exempt
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&record.id.to_string()))
+        {
             return Ok(true);
         }
         let info = NodeClient::new(channel.clone())
@@ -288,9 +292,13 @@ impl Assets for AssetsService {
         };
         // Best effort: an unreadable balance just isn't shown.
         let balance = if asset == "lbtc" {
-            faucet::lbtc_balance(&self.config.lbtc_faucet_url).await.map(|sat| sat * 1000)
+            faucet::lbtc_balance(&self.config.lbtc_faucet_url)
+                .await
+                .map(|sat| sat * 1000)
         } else if let Some(rpc) = &self.config.faucet_elements {
-            faucet::asset_balance(rpc, &asset).await.map(|u| u.saturating_mul(1000))
+            faucet::asset_balance(rpc, &asset)
+                .await
+                .map(|u| u.saturating_mul(1000))
         } else {
             Err("no faucet wallet configured".to_string())
         };
@@ -320,7 +328,9 @@ impl Assets for AssetsService {
             .map_err(db_err)?
             .ok_or_else(|| Status::not_found("no faucet for this asset"))?;
         if asset != "lbtc" && self.config.faucet_elements.is_none() {
-            return Err(Status::failed_precondition("the asset faucet wallet isn't configured"));
+            return Err(Status::failed_precondition(
+                "the asset faucet wallet isn't configured",
+            ));
         }
         let unlimited = self.faucet_exempt(&record, &channel).await?;
         let node = record.id.to_string();
@@ -361,9 +371,10 @@ impl Assets for AssetsService {
                     .into_inner()
                     .address;
                 let rpc = self.config.faucet_elements.as_ref().expect("checked above");
-                let txid = faucet::send_asset(rpc, &asset, faucet.amount_base_units as u64, &address)
-                    .await
-                    .map_err(Status::unavailable)?;
+                let txid =
+                    faucet::send_asset(rpc, &asset, faucet.amount_base_units as u64, &address)
+                        .await
+                        .map_err(Status::unavailable)?;
                 Ok((txid, address))
             }
         }
@@ -376,13 +387,21 @@ impl Assets for AssetsService {
                     txid,
                     amount_msat: Self::faucet_amount_msat(&faucet),
                     address,
-                    next_claim_at: if unlimited { 0 } else { (now + faucet.interval_secs) as u64 },
+                    next_claim_at: if unlimited {
+                        0
+                    } else {
+                        (now + faucet.interval_secs) as u64
+                    },
                 }))
             }
             Err(status) => {
                 tracing::warn!(%node, %asset, error = %status.message(), "faucet claim failed");
                 // Nothing was paid: the node may try again right away.
-                if let Err(e) = self.registry.restore_faucet_claim(&node, &asset, previous).await {
+                if let Err(e) = self
+                    .registry
+                    .restore_faucet_claim(&node, &asset, previous)
+                    .await
+                {
                     tracing::error!(%node, %asset, error = %e, "restoring the faucet claim");
                 }
                 Err(status)
@@ -411,12 +430,19 @@ impl Assets for AssetsService {
                     outputs: t
                         .outputs
                         .into_iter()
-                        .map(|o| AssetTxOutput { asset: o.asset, amount_msat: o.amount_msat, address: o.address })
+                        .map(|o| AssetTxOutput {
+                            asset: o.asset,
+                            amount_msat: o.amount_msat,
+                            address: o.address,
+                        })
                         .collect(),
                     amounts: t
                         .amounts
                         .into_iter()
-                        .map(|a| AssetTxAmount { asset: a.asset, amount_msat: a.amount_msat })
+                        .map(|a| AssetTxAmount {
+                            asset: a.asset,
+                            amount_msat: a.amount_msat,
+                        })
                         .collect(),
                 })
                 .collect(),

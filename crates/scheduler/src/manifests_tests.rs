@@ -211,5 +211,8 @@ fn assetchan_gets_the_nodes_own_elements_wallet() {
 fn node_ports_are_passed_to_the_entrypoint() {
     let spec = test_spec();
     assert_eq!(env_value(&spec, "CLN_P2P_PORT"), Some(P2P_PORT.to_string()));
-    assert_eq!(env_value(&spec, "CLN_GRPC_PORT"), Some(GRPC_PORT.to_string()));
+    assert_eq!(
+        env_value(&spec, "CLN_GRPC_PORT"),
+        Some(GRPC_PORT.to_string())
+    );
 }

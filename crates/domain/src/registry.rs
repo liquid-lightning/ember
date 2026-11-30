@@ -61,7 +61,8 @@ impl PricePair {
             from_asset: self.to_asset.clone(),
             to_asset: self.from_asset.clone(),
             rate_ppm: i64::try_from(div_ceil(1_000_000_000_000)).ok()?,
-            fee_base_msat: i64::try_from(div_ceil(i128::from(self.fee_base_msat) * 1_000_000)).ok()?,
+            fee_base_msat: i64::try_from(div_ceil(i128::from(self.fee_base_msat) * 1_000_000))
+                .ok()?,
         })
     }
 }
@@ -375,7 +376,11 @@ impl Registry {
     }
 
     /// What `ember-cli delete-price-pair` calls. Returns whether a pair existed.
-    pub async fn delete_price_pair(&self, from_asset: &str, to_asset: &str) -> Result<bool, sqlx::Error> {
+    pub async fn delete_price_pair(
+        &self,
+        from_asset: &str,
+        to_asset: &str,
+    ) -> Result<bool, sqlx::Error> {
         let res = sqlx::query("DELETE FROM price_pairs WHERE from_asset = $1 AND to_asset = $2")
             .bind(from_asset)
             .bind(to_asset)
@@ -385,16 +390,20 @@ impl Registry {
     }
 
     pub async fn faucet_asset(&self, asset: &str) -> Result<Option<FaucetAsset>, sqlx::Error> {
-        sqlx::query_as("SELECT asset, amount_base_units, interval_secs FROM faucet_assets WHERE asset = $1")
-            .bind(asset)
-            .fetch_optional(&self.pool)
-            .await
+        sqlx::query_as(
+            "SELECT asset, amount_base_units, interval_secs FROM faucet_assets WHERE asset = $1",
+        )
+        .bind(asset)
+        .fetch_optional(&self.pool)
+        .await
     }
 
     pub async fn list_faucet_assets(&self) -> Result<Vec<FaucetAsset>, sqlx::Error> {
-        sqlx::query_as("SELECT asset, amount_base_units, interval_secs FROM faucet_assets ORDER BY asset")
-            .fetch_all(&self.pool)
-            .await
+        sqlx::query_as(
+            "SELECT asset, amount_base_units, interval_secs FROM faucet_assets ORDER BY asset",
+        )
+        .fetch_all(&self.pool)
+        .await
     }
 
     /// What `ember-cli set-faucet` calls. Replaces the asset's existing
@@ -429,10 +438,12 @@ impl Registry {
 
     /// What `ember-cli add-faucet-exempt` calls. Returns whether it was new.
     pub async fn add_faucet_exempt(&self, node_id: &str) -> Result<bool, sqlx::Error> {
-        let res = sqlx::query("INSERT INTO faucet_exempt_nodes (node_id) VALUES ($1) ON CONFLICT DO NOTHING")
-            .bind(node_id)
-            .execute(&self.pool)
-            .await?;
+        let res = sqlx::query(
+            "INSERT INTO faucet_exempt_nodes (node_id) VALUES ($1) ON CONFLICT DO NOTHING",
+        )
+        .bind(node_id)
+        .execute(&self.pool)
+        .await?;
         Ok(res.rows_affected() > 0)
     }
 
@@ -446,7 +457,11 @@ impl Registry {
     }
 
     /// Unix time a node last claimed `asset`, if ever.
-    pub async fn last_faucet_claim(&self, node_id: &str, asset: &str) -> Result<Option<i64>, sqlx::Error> {
+    pub async fn last_faucet_claim(
+        &self,
+        node_id: &str,
+        asset: &str,
+    ) -> Result<Option<i64>, sqlx::Error> {
         sqlx::query_scalar("SELECT claimed_at FROM faucet_claims WHERE node_id = $1 AND asset = $2")
             .bind(node_id)
             .bind(asset)
@@ -483,7 +498,9 @@ impl Registry {
             return Ok(FaucetReservation::Reserved { previous });
         }
         let last = self.last_faucet_claim(node_id, asset).await?.unwrap_or(now);
-        Ok(FaucetReservation::TooSoon { next_claim_at: last + interval_secs })
+        Ok(FaucetReservation::TooSoon {
+            next_claim_at: last + interval_secs,
+        })
     }
 
     /// Undoes [`Self::reserve_faucet_claim`] after a failed payout: back to
@@ -495,17 +512,23 @@ impl Registry {
         previous: Option<i64>,
     ) -> Result<(), sqlx::Error> {
         match previous {
-            Some(at) => sqlx::query("UPDATE faucet_claims SET claimed_at = $3 WHERE node_id = $1 AND asset = $2")
+            Some(at) => {
+                sqlx::query(
+                    "UPDATE faucet_claims SET claimed_at = $3 WHERE node_id = $1 AND asset = $2",
+                )
                 .bind(node_id)
                 .bind(asset)
                 .bind(at)
                 .execute(&self.pool)
-                .await?,
-            None => sqlx::query("DELETE FROM faucet_claims WHERE node_id = $1 AND asset = $2")
-                .bind(node_id)
-                .bind(asset)
-                .execute(&self.pool)
-                .await?,
+                .await?
+            }
+            None => {
+                sqlx::query("DELETE FROM faucet_claims WHERE node_id = $1 AND asset = $2")
+                    .bind(node_id)
+                    .bind(asset)
+                    .execute(&self.pool)
+                    .await?
+            }
         };
         Ok(())
     }
@@ -709,29 +732,59 @@ mod tests {
 
         // First claim: nothing before it.
         assert_eq!(
-            registry.reserve_faucet_claim(&node, asset, 1_000, 60, false).await.unwrap(),
+            registry
+                .reserve_faucet_claim(&node, asset, 1_000, 60, false)
+                .await
+                .unwrap(),
             FaucetReservation::Reserved { previous: None }
         );
         // 30s later: still cooling down until 1_060.
         assert_eq!(
-            registry.reserve_faucet_claim(&node, asset, 1_030, 60, false).await.unwrap(),
-            FaucetReservation::TooSoon { next_claim_at: 1_060 }
+            registry
+                .reserve_faucet_claim(&node, asset, 1_030, 60, false)
+                .await
+                .unwrap(),
+            FaucetReservation::TooSoon {
+                next_claim_at: 1_060
+            }
         );
         // Exempt: allowed anyway.
         assert_eq!(
-            registry.reserve_faucet_claim(&node, asset, 1_031, 60, true).await.unwrap(),
-            FaucetReservation::Reserved { previous: Some(1_000) }
+            registry
+                .reserve_faucet_claim(&node, asset, 1_031, 60, true)
+                .await
+                .unwrap(),
+            FaucetReservation::Reserved {
+                previous: Some(1_000)
+            }
         );
         // A failed payout puts the previous claim back.
-        registry.restore_faucet_claim(&node, asset, Some(1_000)).await.unwrap();
-        assert_eq!(registry.last_faucet_claim(&node, asset).await.unwrap(), Some(1_000));
+        registry
+            .restore_faucet_claim(&node, asset, Some(1_000))
+            .await
+            .unwrap();
+        assert_eq!(
+            registry.last_faucet_claim(&node, asset).await.unwrap(),
+            Some(1_000)
+        );
         // Once the interval has passed, a claim goes through again.
         assert_eq!(
-            registry.reserve_faucet_claim(&node, asset, 1_060, 60, false).await.unwrap(),
-            FaucetReservation::Reserved { previous: Some(1_000) }
+            registry
+                .reserve_faucet_claim(&node, asset, 1_060, 60, false)
+                .await
+                .unwrap(),
+            FaucetReservation::Reserved {
+                previous: Some(1_000)
+            }
         );
-        registry.restore_faucet_claim(&node, asset, None).await.unwrap();
-        assert_eq!(registry.last_faucet_claim(&node, asset).await.unwrap(), None);
+        registry
+            .restore_faucet_claim(&node, asset, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            registry.last_faucet_claim(&node, asset).await.unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -749,13 +802,22 @@ mod tests {
         assert_eq!(lbtc_for_usdt.reverse().unwrap(), usdt_for_lbtc);
 
         // 1 USDT = 1550 sat: 15.5 ppm can't be said, so 16 (provider's favour).
-        let p = PricePair { rate_ppm: 64_516_129_033, fee_base_msat: 1_000_000, ..usdt_for_lbtc };
+        let p = PricePair {
+            rate_ppm: 64_516_129_033,
+            fee_base_msat: 1_000_000,
+            ..usdt_for_lbtc
+        };
         let r = p.reverse().unwrap();
         assert_eq!(r.rate_ppm, 16);
         // 1_000_000 msat of USDT is worth 15.5 msat of L-BTC: rounded up.
         assert_eq!(r.fee_base_msat, 16);
 
-        assert!(PricePair { rate_ppm: 0, ..r.clone() }.reverse().is_none());
+        assert!(PricePair {
+            rate_ppm: 0,
+            ..r.clone()
+        }
+        .reverse()
+        .is_none());
     }
 
     #[tokio::test]
@@ -779,7 +841,10 @@ mod tests {
         pair.rate_ppm = 2_000_000;
         pair.fee_base_msat = 500;
         // Same to_asset from another asset, plus the reverse: all coexist.
-        let second = PricePair { from_asset: other_from.clone(), ..pair.clone() };
+        let second = PricePair {
+            from_asset: other_from.clone(),
+            ..pair.clone()
+        };
         let reverse = pair.reverse().unwrap();
         registry
             .set_price_pairs(&[pair.clone(), second.clone(), reverse.clone()])
@@ -800,7 +865,10 @@ mod tests {
 
         assert!(registry.delete_price_pair("lbtc", &to_asset).await.unwrap());
         assert!(!registry.delete_price_pair("lbtc", &to_asset).await.unwrap());
-        assert!(registry.delete_price_pair(&other_from, &to_asset).await.unwrap());
+        assert!(registry
+            .delete_price_pair(&other_from, &to_asset)
+            .await
+            .unwrap());
         assert!(registry.delete_price_pair(&to_asset, "lbtc").await.unwrap());
     }
 

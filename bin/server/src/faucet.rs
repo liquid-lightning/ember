@@ -26,7 +26,10 @@ fn base_units(amount: &Value) -> Option<u64> {
     let s = amount.to_string();
     if s.contains(['e', 'E']) {
         // Tiny amounts serialise in exponent form (1e-8): round via f64.
-        return amount.as_f64().filter(|f| *f >= 0.0).map(|f| (f * COIN as f64).round() as u64);
+        return amount
+            .as_f64()
+            .filter(|f| *f >= 0.0)
+            .map(|f| (f * COIN as f64).round() as u64);
     }
     let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
     let frac = format!("{:0<8}", frac.get(..frac.len().min(8))?);
@@ -40,7 +43,11 @@ fn http() -> reqwest::Client {
         .expect("building the faucet's HTTP client")
 }
 
-async fn elements_call(rpc: &ElementsRpcConfig, method: &str, params: Value) -> Result<Value, String> {
+async fn elements_call(
+    rpc: &ElementsRpcConfig,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
     let url = format!("{}/wallet/{}", rpc.url.trim_end_matches('/'), rpc.wallet);
     let resp = http()
         .post(url)
@@ -50,11 +57,16 @@ async fn elements_call(rpc: &ElementsRpcConfig, method: &str, params: Value) -> 
         .await
         .map_err(|e| format!("elementsd {method}: {e}"))?;
     // elementsd answers RPC errors with a 4xx/5xx status and a JSON body.
-    let body: Value = resp.json().await.map_err(|e| format!("elementsd {method}: {e}"))?;
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("elementsd {method}: {e}"))?;
     match body.get("error") {
         Some(err) if !err.is_null() => Err(format!(
             "elementsd {method}: {}",
-            err.get("message").and_then(Value::as_str).unwrap_or("error")
+            err.get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("error")
         )),
         _ => Ok(body.get("result").cloned().unwrap_or(Value::Null)),
     }
@@ -73,7 +85,18 @@ pub async fn send_asset(
     let txid = elements_call(
         rpc,
         "sendtoaddress",
-        json!([address, coins(base_units), "", "", false, false, null, null, null, asset]),
+        json!([
+            address,
+            coins(base_units),
+            "",
+            "",
+            false,
+            false,
+            null,
+            null,
+            null,
+            asset
+        ]),
     )
     .await?;
     txid.as_str()
@@ -141,6 +164,9 @@ mod tests {
         assert_eq!(base_units(&json!(0.1)), Some(10_000_000));
         assert_eq!(base_units(&json!(0)), Some(0));
         assert_eq!(base_units(&json!(0.00000001)), Some(1));
-        assert_eq!(base_units(&json!(20999999.99979)), Some(2_099_999_999_979_000));
+        assert_eq!(
+            base_units(&json!(20999999.99979)),
+            Some(2_099_999_999_979_000)
+        );
     }
 }

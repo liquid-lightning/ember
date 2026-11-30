@@ -78,7 +78,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             from_asset,
             to_asset,
             one_way,
-        } => return scheduler::delete_price_pair(database_url, from_asset, to_asset, *one_way).await,
+        } => {
+            return scheduler::delete_price_pair(database_url, from_asset, to_asset, *one_way).await
+        }
         Command::ListPricePairs { database_url } => {
             return scheduler::list_price_pairs(database_url).await;
         }
@@ -89,10 +91,19 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             precision,
             interval,
         } => {
-            return faucet::set_faucet(database_url, asset, amount.as_deref(), *precision, interval)
-                .await;
+            return faucet::set_faucet(
+                database_url,
+                asset,
+                amount.as_deref(),
+                *precision,
+                interval,
+            )
+            .await;
         }
-        Command::DeleteFaucet { database_url, asset } => {
+        Command::DeleteFaucet {
+            database_url,
+            asset,
+        } => {
             return faucet::delete_faucet(database_url, asset).await;
         }
         Command::ListFaucets { database_url } => return faucet::list_faucets(database_url).await,

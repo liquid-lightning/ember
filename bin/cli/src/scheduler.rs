@@ -85,7 +85,10 @@ pub async fn set_price_pair(
     };
     let mut pairs = vec![pair.clone()];
     if !one_way {
-        pairs.push(pair.reverse().ok_or("the reverse pair's rate or fee doesn't fit")?);
+        pairs.push(
+            pair.reverse()
+                .ok_or("the reverse pair's rate or fee doesn't fit")?,
+        );
     }
     let registry = domain::registry::Registry::connect(database_url).await?;
     registry.migrate().await?;

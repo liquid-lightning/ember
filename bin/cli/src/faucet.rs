@@ -45,7 +45,13 @@ fn parse_amount(raw: &str, precision: u32) -> Result<i64, CliError> {
     let units: i64 = scaled
         .trim_start_matches('0')
         .parse()
-        .or_else(|e| if scaled.trim_start_matches('0').is_empty() { Ok(0) } else { Err(e) })
+        .or_else(|e| {
+            if scaled.trim_start_matches('0').is_empty() {
+                Ok(0)
+            } else {
+                Err(e)
+            }
+        })
         .map_err(|_| format!("--amount {raw:?} is out of range"))?;
     if units == 0 {
         return Err("--amount must be greater than 0".into());
@@ -84,7 +90,10 @@ pub async fn set_faucet(
         })
         .await?;
     if asset == "lbtc" {
-        println!("faucet set: lbtc (100 000 sats from liquidtestnet.com) every {}", format_interval(interval_secs));
+        println!(
+            "faucet set: lbtc (100 000 sats from liquidtestnet.com) every {}",
+            format_interval(interval_secs)
+        );
     } else {
         println!(
             "faucet set: {asset} {amount_base_units} base units per claim every {}",
@@ -95,7 +104,11 @@ pub async fn set_faucet(
 }
 
 pub async fn delete_faucet(database_url: &str, asset: &str) -> Result<(), CliError> {
-    if registry(database_url).await?.delete_faucet_asset(asset).await? {
+    if registry(database_url)
+        .await?
+        .delete_faucet_asset(asset)
+        .await?
+    {
         println!("faucet for {asset} deleted");
     } else {
         println!("no faucet for {asset}");
@@ -114,13 +127,21 @@ pub async fn list_faucets(database_url: &str) -> Result<(), CliError> {
         } else {
             format!("{} base units", f.amount_base_units)
         };
-        println!("{}  {amount}  every {}", f.asset, format_interval(f.interval_secs));
+        println!(
+            "{}  {amount}  every {}",
+            f.asset,
+            format_interval(f.interval_secs)
+        );
     }
     Ok(())
 }
 
 pub async fn add_exempt(database_url: &str, node_id: &str) -> Result<(), CliError> {
-    if registry(database_url).await?.add_faucet_exempt(node_id).await? {
+    if registry(database_url)
+        .await?
+        .add_faucet_exempt(node_id)
+        .await?
+    {
         println!("{node_id} is now exempt from the faucet cooldown");
     } else {
         println!("{node_id} was already exempt");
@@ -129,7 +150,11 @@ pub async fn add_exempt(database_url: &str, node_id: &str) -> Result<(), CliErro
 }
 
 pub async fn remove_exempt(database_url: &str, node_id: &str) -> Result<(), CliError> {
-    if registry(database_url).await?.remove_faucet_exempt(node_id).await? {
+    if registry(database_url)
+        .await?
+        .remove_faucet_exempt(node_id)
+        .await?
+    {
         println!("{node_id} is back under the faucet cooldown");
     } else {
         println!("{node_id} wasn't exempt");
