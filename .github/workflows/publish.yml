@@ -20,6 +20,7 @@ jobs:
   publish-server:
     name: Publish ember-server image
     runs-on: ci-runners
+    timeout-minutes: 60
     env:
       IMAGE: docker.io/${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}/ember-server
     steps:
@@ -51,5 +52,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=ember-server
-          cache-to: type=gha,mode=max,scope=ember-server
+          # Registry cache, not type=gha: uploads to GitHub's cache storage
+          # stall from the self-hosted runners.
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=max
