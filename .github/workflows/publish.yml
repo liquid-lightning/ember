@@ -19,7 +19,7 @@ concurrency:
 jobs:
   publish-server:
     name: Publish ember-server image
-    runs-on: ubuntu-latest
+    runs-on: ci-runners
     env:
       IMAGE: docker.io/${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}/ember-server
     steps:
