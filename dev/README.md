@@ -30,7 +30,7 @@ happens to live in a `dev/` directory - Compose defaults the project name
 to the directory's basename otherwise, and that collision will silently
 recreate someone else's containers. For the same reason, ports are
 deliberately off the common defaults (`5533` for Postgres, `27040`/`27041` for
-elementsd, `19735`/`19736` for the plain CLN node, `29735`/`29736` for the
+elementsd, `19735`/`19736`/`19737` for the plain CLN node, `29735`/`29736` for the
 swap-service one) - but no port choice is collision-proof, so check `docker
 ps` before assuming these are free. `elementsd`'s and both CLN nodes'
 volumes persist across a plain `down`/`up` - only `down --volumes` (or

@@ -33,11 +33,13 @@
 # unconditionally with no migration anywhere in that branch's history to create it.
 # `liquid-evm-swap` is this fork's third, from-scratch attempt at asset channels,
 # and the first one that actually builds clean end-to-end (verified directly: a
-# full clone+submodules+build of lightningd plus both Rust plugins from this exact
+# full clone+submodules+build of lightningd from this exact
 # pinned commit).
 
 ARG LIGHTNING_FORK_COMMIT=5c8a82500d801fa19514595e62e1d5eb6bf80c9c
 ARG ELEMENTS_VERSION=23.3.4
+# liquid-lightning/cln-plugins: assetswap-plugin and pricetiers-plugin.
+ARG CLN_PLUGINS_COMMIT=dc7512d6a36026169d6556d33767814cb1c0a87f
 
 # --- elements-cli: the fork's bcli plugin invokes this (not bitcoin-cli) once
 # chainparams->is_elements is true for a Liquid network. Same pinned-release,
@@ -107,92 +109,29 @@ RUN git clone https://github.com/MarkCherepovskyi/lightning.git . && \
 RUN ./configure --prefix=/tmp/lightning_install --enable-static --disable-compat --disable-valgrind
 RUN uv run make install-program -j$(nproc)
 
-# A small, separate grpc service (cln.assetswap.v1.AssetSwap) alongside
-# cln-grpc's own built-in cln.Node, reaching assetswap-plugin's
-# plugin-registered RPCs via ClnRpc::call_raw - see
-# patches/cln-grpc/assetswap_server.rs's own header comment for why this
-# needs patching cln-grpc at all (no generic/dynamic passthrough exists for
-# plugin methods) and why it's an append + 3 tiny insertions rather than a
-# line-numbered patch (appends/anchored insertions survive upstream
-# reformatting; line numbers don't - see this image's own git history for
-# a real case of that going wrong).
-#
-# Applied AFTER install-program, not before: cln-grpc/src/server.rs (along
-# with convert.rs and proto/node.proto) is itself a *generated* file in
-# this build system (cln-grpc/Makefile's CLN_GRPC_GENALL, regenerated from
-# contrib/msggen's schema.json as part of `make install-program`'s own
-# dependency graph) - confirmed directly with `make -n`: patching it
-# beforehand gets silently overwritten the moment `make` decides it's out
-# of date. Rebuilding just the one binary afterwards and reinstalling it
-# over install-program's own copy sidesteps that entirely, and is also
-# simply faster (incremental, not a full rebuild).
-COPY patches/cln-grpc/assetswap.proto cln-grpc/proto/assetswap.proto
-COPY patches/cln-grpc/assetswap_server.rs /tmp/assetswap_server.rs
-RUN cat /tmp/assetswap_server.rs >> cln-grpc/src/server.rs && rm /tmp/assetswap_server.rs
-RUN python3 - <<'PYEOF'
-import pathlib
-
-def patch(path, old, new):
-    p = pathlib.Path(path)
-    text = p.read_text()
-    assert old in text, f"{path}: anchor text not found - upstream changed shape, re-check this patch"
-    assert text.count(old) == 1, f"{path}: anchor text is not unique"
-    p.write_text(text.replace(old, new, 1))
-
-patch(
-    "cln-grpc/src/pb.rs",
-    'tonic::include_proto!("cln");',
-    'tonic::include_proto!("cln");\n\npub mod assetswap {\n    tonic::include_proto!("cln.assetswap.v1");\n}',
-)
-patch(
-    "cln-grpc/build.rs",
-    '.compile_protos(&["proto/node.proto"], &["proto"])',
-    '.compile_protos(&["proto/node.proto", "proto/assetswap.proto"], &["proto"])',
-)
-patch(
-    "plugins/grpc-plugin/src/main.rs",
-    "use cln_grpc::pb::node_server::NodeServer;",
-    "use cln_grpc::pb::node_server::NodeServer;\nuse cln_grpc::pb::assetswap::asset_swap_server::AssetSwapServer;",
-)
-patch(
-    "plugins/grpc-plugin/src/main.rs",
-    '''    let server = tonic::transport::Server::builder()
-        .tls_config(tls)
-        .context("configuring tls")?
-        .add_service(NodeServer::new(
-            cln_grpc::Server::new(&state.rpc_path, state.events.clone())
-                .await
-                .context("creating NodeServer instance")?,
-        ))
-        .serve(bind_addr);''',
-    '''    let grpc_server = cln_grpc::Server::new(&state.rpc_path, state.events.clone())
-        .await
-        .context("creating NodeServer instance")?;
-    let server = tonic::transport::Server::builder()
-        .tls_config(tls)
-        .context("configuring tls")?
-        .add_service(NodeServer::new(grpc_server.clone()))
-        .add_service(AssetSwapServer::new(grpc_server))
-        .serve(bind_addr);''',
-)
-PYEOF
-# Same cargo invocation cln-grpc/Makefile's own rule uses
-# ($(CARGO) build ${CARGO_OPTS} --bin cln-grpc, RUST_PROFILE=debug's
-# CARGO_OPTS), just run directly instead of through `make` - incremental,
-# reuses every already-compiled dependency from install-program above.
-RUN cargo build --quiet --bin cln-grpc && \
-    install -m 755 target/debug/cln-grpc /tmp/lightning_install/libexec/c-lightning/plugins/cln-grpc
-
-# cln-assetswap/cln-pricetiers (plugins/assetswap-plugin, plugins/pricetiers-plugin):
-# plain workspace members on this branch, not wired into the C build above --
-# build and place them separately. Loaded unconditionally on every node,
-# payer and provider alike (entrypoint.sh) - neither needs any asset-aware
-# core RPC field (confirmed: channel_asset() reads listpeerchannels' raw
-# JSON via call_raw, not a typed struct field), so this is safe even on a
-# node that never holds an asset channel itself.
-RUN cargo build --release -p cln-assetswap -p cln-pricetiers
-RUN install -m 755 target/release/assetswap-plugin target/release/pricetiers-plugin \
+# assetswap-plugin and pricetiers-plugin come from liquid-lightning/cln-plugins
+# (swap-plugin/, pricetier-plugin/), not from this fork's plugins/ copies. Each
+# is a repository of its own, built against this checkout's cln-plugin/cln-rpc
+# crates (the published 0.7 crates lack the fork's fields) - the --config
+# patch the plugins' own Cargo.toml describes. assetswap-plugin also serves the
+# cln.assetswap.v1.AssetSwap gRPC service (entrypoint.sh's ASSETSWAP_GRPC_PORT)
+# on cln-grpc's certificates, so cln-grpc itself is stock. Loaded on every node,
+# payer and provider alike (entrypoint.sh): neither needs an asset-aware core
+# RPC field, so this is safe on a node that never holds an asset channel.
+ARG CLN_PLUGINS_COMMIT
+WORKDIR /opt/cln-plugins
+RUN git clone https://github.com/liquid-lightning/cln-plugins.git . && \
+    git checkout "${CLN_PLUGINS_COMMIT}"
+RUN set -e; \
+    for dir in swap-plugin pricetier-plugin; do \
+      cargo build --release --manifest-path "${dir}/Cargo.toml" \
+        --config 'patch.crates-io.cln-plugin.path="/opt/lightningd/plugins"' \
+        --config 'patch.crates-io.cln-rpc.path="/opt/lightningd/cln-rpc"'; \
+    done; \
+    install -m 755 swap-plugin/target/release/assetswap-plugin \
+        pricetier-plugin/target/release/pricetiers-plugin \
         /tmp/lightning_install/libexec/c-lightning/plugins/
+WORKDIR /opt/lightningd
 
 RUN find /tmp/lightning_install -type f -executable -exec file {} + | \
     awk -F: '/ELF/ {print $1}' | \
@@ -240,7 +179,7 @@ RUN pip install --no-cache-dir --break-system-packages /tmp/pyln-client && \
 COPY --from=builder      /opt/lightningd/tools/docker-entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-EXPOSE 19735 19736 9835
+EXPOSE 19735 19736 19737 9835
 
 COPY entrypoint.sh /usr/local/bin/ember-entrypoint.sh
 RUN chmod +x /usr/local/bin/ember-entrypoint.sh

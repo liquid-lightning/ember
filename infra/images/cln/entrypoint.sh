@@ -7,6 +7,7 @@ set -euo pipefail
 : "${BITCOIN_RPCPASSWORD:?BITCOIN_RPCPASSWORD is required}"
 : "${CLN_GRPC_PORT:=19736}"
 : "${CLN_P2P_PORT:=19735}"
+: "${ASSETSWAP_GRPC_PORT=19737}"
 : "${ASSETSWAP_MODE:=client}"
 : "${ASSETSWAP_PROVIDER:=}"
 : "${PRICETIERS_EMBER_URL:=}"
@@ -76,7 +77,7 @@ if [ -n "${CLN_ALIAS}" ]; then
 fi
 
 # Loaded unconditionally on every node, payer or provider: assetswap-plugin's
-# htlc_accepted hook (plugins/assetswap-plugin/src/htlc.rs) is what makes
+# htlc_accepted hook (cln-plugins' swap-plugin/src/htlc.rs) is what makes
 # provider-side swap settlement work at all, not something only the
 # designated "provider" node runs - any node holding the right channels
 # could settle one. pricetiers-plugin goes with it unconditionally too,
@@ -93,13 +94,22 @@ echo "important-plugin=${PLUGIN_DIR}/pricetiers-plugin" >> "${conf_file}"
 # see infra/k8s/cln-swap/deployment.yaml). Written explicitly either way,
 # never left to assetswap-plugin's own default, so which role a node
 # plays is always visible in its rendered config, not implicit. See
-# plugins/assetswap-plugin/src/config.rs's Mode doc comment for exactly
+# cln-plugins' swap-plugin/src/config.rs Mode doc comment for exactly
 # what each one can and can't do.
 case "${ASSETSWAP_MODE}" in
     client | server) ;;
     *) echo "ASSETSWAP_MODE must be \"client\" or \"server\", got ${ASSETSWAP_MODE@Q}" >&2; exit 1 ;;
 esac
 echo "assetswap-mode=${ASSETSWAP_MODE}" >> "${conf_file}"
+
+# assetswap-plugin's own gRPC service (cln.assetswap.v1.AssetSwap), next to
+# cln-grpc's on a port of its own and with the same mTLS certificates:
+# ember-server's asset RPCs reach the node through it. Set to empty to turn
+# it off.
+if [ -n "${ASSETSWAP_GRPC_PORT}" ]; then
+    echo "assetswap-grpc-host=0.0.0.0" >> "${conf_file}"
+    echo "assetswap-grpc-port=${ASSETSWAP_GRPC_PORT}" >> "${conf_file}"
+fi
 
 # A per-user (payer) node: trust this provider for cross-asset swaps.
 # Unset on cln-swap - it's the provider, not a payer, and never needs to

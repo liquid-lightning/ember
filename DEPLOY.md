@@ -661,13 +661,27 @@ receives, sends and funds asset channels through it.
 
 ### Ports
 
-CLN nodes listen on **19735** (p2p) and **19736** (gRPC), Liquid testnet's
-default p2p port. `entrypoint.sh` pins them (`CLN_P2P_PORT`/`CLN_GRPC_PORT`),
+CLN nodes listen on **19735** (p2p), **19736** (cln-grpc) and **19737**
+(assetswap-plugin's own `cln.assetswap.v1.AssetSwap` gRPC service, which
+ember-server's asset RPCs use). 19735 is Liquid testnet's default p2p port.
+`entrypoint.sh` pins them (`CLN_P2P_PORT`/`CLN_GRPC_PORT`/`ASSETSWAP_GRPC_PORT`),
 the scheduler passes them to every node it creates, and `cln-swap`'s Service
 uses them too, so the swap service is registered as
 `cln-swap.ember-nodes.svc.cluster.local:19735` (`set-swap-service`, step 8b).
 After switching an existing `cln-swap` to these ports, run `set-swap-service`
 again with `:19735`.
+
+ember-server reaches the AssetSwap service on the same host as a node's stored
+gRPC address, on port 19737. Nodes created before assetswap-plugin served it
+have no 19737 port on their Service. Once they run an image with it, add the
+port to each node's Service:
+
+```bash
+for svc in $(kubectl get svc -n ember-nodes -l app.kubernetes.io/name=cln -o name); do
+  kubectl patch -n ember-nodes "$svc" --type=json -p \
+    '[{"op":"add","path":"/spec/ports/-","value":{"name":"assetswap-grpc","port":19737,"targetPort":19737}}]'
+done
+```
 
 ---
 

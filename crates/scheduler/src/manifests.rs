@@ -19,6 +19,9 @@ use crate::spec::NodeDeploymentSpec;
 mod tests;
 
 pub const GRPC_PORT: i32 = 19736;
+/// assetswap-plugin's own gRPC service (`cln.assetswap.v1.AssetSwap`),
+/// next to cln-grpc's `cln.Node` on `GRPC_PORT`.
+pub const ASSETSWAP_GRPC_PORT: i32 = 19737;
 pub const P2P_PORT: i32 = 19735;
 pub const LIGHTNING_DATA_DIR: &str = "/root/.lightning";
 pub const DATA_VOLUME_NAME: &str = "data";
@@ -28,6 +31,15 @@ const CERTS_MOUNT_PATH: &str = "/certs";
 /// name as its Kubernetes resources, so it's obvious which node owns it.
 pub fn elements_wallet_name(node_id: &str) -> String {
     resource_name(node_id)
+}
+
+/// The address of a node's AssetSwap gRPC service, from its cln-grpc
+/// address (`host:GRPC_PORT`): the same host on `ASSETSWAP_GRPC_PORT`.
+pub fn assetswap_addr(grpc_addr: &str) -> String {
+    let host = grpc_addr
+        .rsplit_once(':')
+        .map_or(grpc_addr, |(host, _)| host);
+    format!("{host}:{ASSETSWAP_GRPC_PORT}")
 }
 
 pub fn resource_name(node_id: &str) -> String {
@@ -92,12 +104,20 @@ pub fn build_service(spec: &NodeDeploymentSpec) -> Service {
         },
         spec: Some(ServiceSpec {
             selector: Some(labels(&spec.node_id)),
-            ports: Some(vec![ServicePort {
-                name: Some("grpc".to_string()),
-                port: GRPC_PORT,
-                target_port: Some(IntOrString::Int(GRPC_PORT)),
-                ..Default::default()
-            }]),
+            ports: Some(vec![
+                ServicePort {
+                    name: Some("grpc".to_string()),
+                    port: GRPC_PORT,
+                    target_port: Some(IntOrString::Int(GRPC_PORT)),
+                    ..Default::default()
+                },
+                ServicePort {
+                    name: Some("assetswap-grpc".to_string()),
+                    port: ASSETSWAP_GRPC_PORT,
+                    target_port: Some(IntOrString::Int(ASSETSWAP_GRPC_PORT)),
+                    ..Default::default()
+                },
+            ]),
             ..Default::default()
         }),
         ..Default::default()
@@ -180,6 +200,11 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
             value: Some(GRPC_PORT.to_string()),
             ..Default::default()
         },
+        EnvVar {
+            name: "ASSETSWAP_GRPC_PORT".to_string(),
+            value: Some(ASSETSWAP_GRPC_PORT.to_string()),
+            ..Default::default()
+        },
         bitcoind_env_var(
             "BITCOIN_RPCCONNECT",
             "rpcconnect",
@@ -236,6 +261,11 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
             ContainerPort {
                 name: Some("grpc".to_string()),
                 container_port: GRPC_PORT,
+                ..Default::default()
+            },
+            ContainerPort {
+                name: Some("assetswap-grpc".to_string()),
+                container_port: ASSETSWAP_GRPC_PORT,
                 ..Default::default()
             },
         ]),

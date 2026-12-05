@@ -1,13 +1,9 @@
 syntax = "proto3";
 
-// A small, separate grpc service alongside cln-grpc's own `cln.Node` -
-// deliberately not grafted onto node.proto (see
-// infra/images/cln/Dockerfile's header comment): these 3 methods aren't
-// from CLN's own compiled-in RPC set at all, they're assetswap-plugin's
-// own plugin-registered methods, reached here via ClnRpc::call_raw the
-// same way the plugin itself calls pricetiers-plugin's `pricetiers`
-// method. Applied to this vendored copy of cln-grpc at image-build time -
-// see infra/images/cln/Dockerfile.
+// The plugin's own gRPC service, served next to cln-grpc's `cln.Node` on a
+// port of its own (`assetswap-grpc-port`), with the same mTLS certificates.
+// Its methods are this plugin's RPC methods and assetchan's asset-wallet
+// methods, which cln-grpc's generated `cln.Node` service cannot reach.
 package cln.assetswap.v1;
 
 service AssetSwap {

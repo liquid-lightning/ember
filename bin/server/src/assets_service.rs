@@ -1,10 +1,10 @@
 // ember's own client-facing contract for cross-asset payments
 // (proto/ember/assets.proto) - NOT a mirror of CLN's own RPCs, unlike
 // node_proxy.rs. AssetInvoice/QuoteAssetInvoice/PayAssetInvoice proxy to
-// the caller's own node's cln.assetswap.v1.AssetSwap service (the small
-// grpc service infra/images/cln patches into cln-grpc - see that
-// Dockerfile's comment), reusing the same NodeResolver node_proxy.rs
-// does. ListAssets is pure server-side config, no per-node call at all.
+// the caller's own node's cln.assetswap.v1.AssetSwap service (served by
+// assetswap-plugin itself, from liquid-lightning/cln-plugins, on
+// scheduler::ASSETSWAP_GRPC_PORT), reusing the same NodeResolver
+// node_proxy.rs does. ListAssets is pure server-side config, no per-node call at all.
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -51,8 +51,10 @@ impl AssetsService {
         &self,
         request: &Request<T>,
     ) -> Result<AssetSwapClient<Channel>, Status> {
-        let (_, channel) = self.resolver.resolve(request).await?;
-        Ok(AssetSwapClient::new(channel))
+        let (node, _) = self.resolver.resolve(request).await?;
+        Ok(AssetSwapClient::new(
+            self.resolver.assetswap_channel(&node).await?,
+        ))
     }
 
     /// Whether the faucet cooldown skips this node: listed in
@@ -100,7 +102,7 @@ fn unix_now() -> i64 {
 }
 
 /// assetswap-plugin's own `assetinvoice` RPC wrapper format
-/// (`plugins/assetswap-plugin/src/assetinvoice.rs`'s `AssetInvoiceWrapper`,
+/// (cln-plugins' `swap-plugin/src/assetinvoice.rs`'s `AssetInvoiceWrapper`,
 /// base64 URL_SAFE_NO_PAD-encoded JSON) - decoded here purely so
 /// `AssetInvoiceResponse` can carry `bolt11`/`payment_hash` for display,
 /// since the underlying plugin RPC only returns the wrapped string itself.
@@ -365,7 +367,7 @@ impl Assets for AssetsService {
                     .map_err(Status::unavailable)?;
                 Ok::<_, Status>((txid, address))
             } else {
-                let address = AssetSwapClient::new(channel.clone())
+                let address = AssetSwapClient::new(self.resolver.assetswap_channel(&record).await?)
                     .new_asset_address(proto::cln::assetswap::v1::NewAssetAddressRequest {})
                     .await?
                     .into_inner()

@@ -45,14 +45,16 @@ fn certs_secret_carries_certs_and_hsm_secret() {
 }
 
 #[test]
-fn service_exposes_only_grpc_port_in_v1() {
+fn service_exposes_cln_and_assetswap_grpc_ports() {
     let service = build_service(&test_spec());
     let spec = service.spec.expect("service must have a spec");
     let ports = spec.ports.expect("service must expose ports");
 
-    assert_eq!(ports.len(), 1);
+    assert_eq!(ports.len(), 2);
     assert_eq!(ports[0].port, GRPC_PORT);
     assert_eq!(ports[0].name, Some("grpc".to_string()));
+    assert_eq!(ports[1].port, ASSETSWAP_GRPC_PORT);
+    assert_eq!(ports[1].name, Some("assetswap-grpc".to_string()));
 }
 
 #[test]
@@ -208,11 +210,23 @@ fn assetchan_gets_the_nodes_own_elements_wallet() {
 }
 
 #[test]
+fn assetswap_addr_swaps_the_port() {
+    assert_eq!(
+        assetswap_addr("cln-abc.ember-nodes.svc.cluster.local:19736"),
+        "cln-abc.ember-nodes.svc.cluster.local:19737"
+    );
+}
+
+#[test]
 fn node_ports_are_passed_to_the_entrypoint() {
     let spec = test_spec();
     assert_eq!(env_value(&spec, "CLN_P2P_PORT"), Some(P2P_PORT.to_string()));
     assert_eq!(
         env_value(&spec, "CLN_GRPC_PORT"),
         Some(GRPC_PORT.to_string())
+    );
+    assert_eq!(
+        env_value(&spec, "ASSETSWAP_GRPC_PORT"),
+        Some(ASSETSWAP_GRPC_PORT.to_string())
     );
 }

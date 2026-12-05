@@ -78,8 +78,11 @@ impl ChannelCache {
     /// never changes across a scale 0->1 cycle, but the pod behind it does
     /// — evicting guarantees the next `get_or_connect` dials fresh rather
     /// than depending on tonic's own reconnect timing for a user-facing
-    /// wait (see `node_proxy::NodeProxy::wake`).
+    /// wait (see `node_proxy::NodeProxy::wake`). Also drops the connection
+    /// to the node's AssetSwap service (`scheduler::assetswap_addr`).
     pub fn evict(&self, grpc_addr: &str) {
-        self.channels.write().unwrap().remove(grpc_addr);
+        let mut channels = self.channels.write().unwrap();
+        channels.remove(grpc_addr);
+        channels.remove(&scheduler::assetswap_addr(grpc_addr));
     }
 }

@@ -1,5 +1,5 @@
 // Shared by NodeProxy (every proto/cln/node.proto RPC) and AssetsService
-// (the 3 cln.assetswap.v1.AssetSwap-backed RPCs) - both need to resolve the
+// (the cln.assetswap.v1.AssetSwap-backed RPCs) - both need to resolve the
 // caller's own node (by device cert identity), wake it if idled down, and
 // get a grpc Channel to it. Factored out rather than duplicated so there's
 // one wake/touch-activity code path, not two that could drift.
@@ -63,6 +63,15 @@ impl NodeResolver {
 
         let channel = self.channels.get_or_connect(&node.grpc_addr).await?;
         Ok((node, channel))
+    }
+
+    /// A channel to `node`'s AssetSwap service: assetswap-plugin's own gRPC
+    /// server, on a port of its own next to cln-grpc's. Call after
+    /// `resolve`, which wakes the node.
+    pub async fn assetswap_channel(&self, node: &NodeRecord) -> Result<Channel, Status> {
+        self.channels
+            .get_or_connect(&scheduler::assetswap_addr(&node.grpc_addr))
+            .await
     }
 
     /// Scales `node`'s StatefulSet back to 1 replica and blocks until

@@ -90,7 +90,7 @@ spec:
                   name: bitcoind-credentials
                   key: rpcpassword
             # This is the shared swap-provider - the one node that may
-            # actually settle leg-1 HTLCs (plugins/assetswap-plugin's
+            # actually settle leg-1 HTLCs (cln-plugins' swap-plugin's
             # on_htlc_accepted). Every other node ember-server provisions
             # is "client" (crates/scheduler/src/manifests.rs) and refuses
             # to. See config::Mode's own doc comment in that plugin.

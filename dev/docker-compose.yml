@@ -80,7 +80,7 @@ services:
       # The payer side: assetinvoice/quoteassetinvoice/payassetinvoice/
       # assetbalances work, but on_htlc_accepted never settles a swap -
       # cln-swap below is "server", the reverse. See
-      # plugins/assetswap-plugin/src/config.rs's Mode doc comment.
+      # cln-plugins' swap-plugin/src/config.rs Mode doc comment.
       ASSETSWAP_MODE: client
       # cln-swap's own node_id, so this node's assetswap-plugin trusts it
       # for cross-asset swaps - not known ahead of time (cln-swap
@@ -98,6 +98,8 @@ services:
     ports:
       - "19735:19735"
       - "19736:19736"
+      # assetswap-plugin's AssetSwap gRPC service (ember-server's asset RPCs).
+      - "19737:19737"
     volumes:
       - cln-data:/root/.lightning
 
@@ -114,7 +116,7 @@ services:
       BITCOIN_RPCPASSWORD: embertest
       # This is the shared swap-provider: the one node that may actually
       # settle leg-1 HTLCs. `cln` above is "client" - the reverse. See
-      # plugins/assetswap-plugin/src/config.rs's Mode doc comment.
+      # cln-plugins' swap-plugin/src/config.rs Mode doc comment.
       ASSETSWAP_MODE: server
       # Blank until a second test asset actually exists on this chain
       # (elements-cli issueasset + assetchan-open) - see dev/README.md's
