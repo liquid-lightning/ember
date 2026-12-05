@@ -102,7 +102,7 @@ If you don't have an elementsd yet, run one in the cluster on Liquid testnet
 Throughout this guide:
 
 ```bash
-export REG=<registry>                  # e.g. docker.io/<dockerhub-user>
+export REG=ghcr.io/liquid-lightning      # GitHub Container Registry, under the org
 export EMBER_HOST=<ember.example.com>  # the hostname or IP phones will connect to
 ```
 
@@ -112,9 +112,13 @@ export EMBER_HOST=<ember.example.com>  # the hostname or IP phones will connect 
 
 ### Log in to the registry
 
+Images go to GitHub Container Registry (ghcr.io). `ember-server` is normally
+published by the **Publish image** workflow (Actions tab → Publish image → Run
+workflow), which needs no login. To push by hand, log in with a GitHub personal
+access token (classic) with the `write:packages` scope:
+
 ```bash
-docker login -u <dockerhub-user>      # use an access token (Read & Write) as the password
-docker info | grep -i username         # check you're logged in as the right user
+echo <token> | docker login ghcr.io -u <github-user> --password-stdin
 ```
 
 > Don't mix `sudo` and non-`sudo` docker commands. `docker login` saves
@@ -158,16 +162,18 @@ is enough.
 
 ### Private images
 
-If your images are private, create a pull secret. Add it to **both** service
-accounts:
+Packages on ghcr.io start out private. Either make each one public (the
+package's page on GitHub → Package settings → Change visibility), or create a
+pull secret from a personal access token (classic) with the `read:packages`
+scope. Add it to **both** service accounts:
 
 - `ember-server` runs the ember-server pod.
 - `default` runs the node pods that ember-server creates, and `cln-swap`.
 
 ```bash
 kubectl create secret docker-registry regcred -n ember-nodes \
-  --docker-server=https://index.docker.io/v1/ \
-  --docker-username=<user> --docker-password=<token>
+  --docker-server=ghcr.io \
+  --docker-username=<github-user> --docker-password=<token>
 for sa in ember-server default; do
   kubectl patch serviceaccount $sa -n ember-nodes \
     -p '{"imagePullSecrets":[{"name":"regcred"}]}'

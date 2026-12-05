@@ -1,9 +1,9 @@
 name: Publish image
 
 # Manual only: Actions tab -> "Publish image" -> "Run workflow". Pick the
-# branch/tag to build from in the dropdown. Needs repo secrets
-# DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (access token with Read & Write);
-# set the repo variable DOCKERHUB_NAMESPACE to push under an org instead.
+# branch/tag to build from in the dropdown. Pushes to GitHub Container Registry
+# (ghcr.io/<owner>/ember-server) with the workflow's own GITHUB_TOKEN: no
+# secrets to set up. New packages are private; see DEPLOY.md "Private images".
 on:
   workflow_dispatch:
     inputs:
@@ -21,8 +21,11 @@ jobs:
     name: Publish ember-server image
     runs-on: ci-runners
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
     env:
-      IMAGE: docker.io/${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}/ember-server
+      IMAGE: ghcr.io/${{ github.repository_owner }}/ember-server
     steps:
       - uses: actions/checkout@v4
 
@@ -30,8 +33,9 @@ jobs:
 
       - uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: meta
         uses: docker/metadata-action@v5
