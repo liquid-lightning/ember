@@ -16,8 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install protoc
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+      # Self-hosted runners don't ship a C toolchain like GitHub-hosted ones do:
+      # rustc needs `cc` as the linker, and some crates build C code.
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config protobuf-compiler
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
