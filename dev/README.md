@@ -137,6 +137,8 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `METRICS_ADDR` | no | `0.0.0.0:9090` | Address the Prometheus metrics endpoint listens on. |
 | `INTERNAL_ADDR` | no | `0.0.0.0:8080` | Plain-HTTP, cluster-internal listener node plugins poll price pairs from (`GET /v1/price-pairs`). |
 | `INTERNAL_URL` | no | `http://ember-server-internal.<K8S_NAMESPACE>.svc.cluster.local:8080` | How node pods reach `INTERNAL_ADDR` - templated into each node's `PRICETIERS_EMBER_URL`. |
+| `INTERNAL_GRPC_ADDR` | no | `0.0.0.0:50052` | Plaintext, cluster-internal gRPC listener serving only the read-only `ember.explorer.v1.Explorer` (for poker). |
+| `SWAP_NODE_GRPC_ADDR` | no | (unset) | The swap node's cln-grpc (`host:port`) the explorer reads gossip and swap records from. Unset: the explorer's network calls fail with `FAILED_PRECONDITION`. |
 | `RUST_LOG` | no | (off) | Log level/filter for `tracing_subscriber`. |
 
 ## `.env.example`
@@ -198,6 +200,10 @@ METRICS_ADDR=0.0.0.0:9090
 # Internal listener node plugins poll price pairs from.
 INTERNAL_ADDR=0.0.0.0:18080
 INTERNAL_URL=http://host.docker.internal:18080
+
+# Explorer gRPC for poker, and the swap node it reads from.
+INTERNAL_GRPC_ADDR=0.0.0.0:50052
+# SWAP_NODE_GRPC_ADDR=localhost:19736
 
 # Log level/filter for tracing_subscriber.
 RUST_LOG=info

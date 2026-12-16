@@ -173,6 +173,32 @@ header any more:
   CA counter-signed. One device certificate, one node; there's no way to name a
   different node's id and have it do anything.
 
+## Explorer
+
+`ember.explorer.v1.Explorer` (`proto/ember/explorer.proto`,
+`bin/server/src/explorer_service.rs`) serves public, read-only network data to
+public-facing services - [poker](https://github.com/liquid-lightning/poker),
+which turns it into an open REST API:
+
+- network status (block height, sync) and the public channel graph, from the
+  swap node's gossip;
+- the supported assets with their reference prices, and the swap provider with
+  the pairs it quotes, from ember's own configuration;
+- the public trace of one swap by payment hash, from the swap provider's
+  assetswap-plugin record, its HTLCs and its payment to the payee. The trace
+  never carries the invoice, the preimage or any balance.
+
+It is served only on a second, plaintext gRPC listener (`INTERNAL_GRPC_ADDR`,
+default `:50052`) behind the ClusterIP Service `ember-server-internal`, never on
+the public mTLS listener, and checks no caller identity: everything it returns
+is public anyway. `infra/k8s/ember/networkpolicy.yaml` lets only poker's pods
+connect to that port. The data comes from the swap node (`SWAP_NODE_GRPC_ADDR`),
+which ember reaches over mTLS once `ember-cli gen-swap-certs` has given it
+certificates from ember's CA (DEPLOY.md, step 8c').
+
+Asset channels are never announced, so the graph has only ordinary L-BTC
+channels: gossip says nothing about asset channels.
+
 ## Open items
 
 - `Recover` finds the existing node via `auth_pubkey` and re-issues a device cert for

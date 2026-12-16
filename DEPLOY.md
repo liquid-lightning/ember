@@ -636,6 +636,30 @@ precision, a price of `P` sat per unit is `--rate-ppm P*100` from L-BTC, or
 - **Back up the `cln-swap` PVC.** The node generates its own `hsm_secret`, so it
   cannot be recreated from anything else.
 
+### 8c'. Let the explorer read the swap node
+
+ember-server's explorer (`ember.explorer.v1.Explorer`, served to poker - see
+the README's "Explorer") reads gossip and swap records from the swap node over
+its cln-grpc, with the same mTLS identity it uses for every per-user node. For
+that, the swap node's cln-grpc must present certificates from ember's own CA
+instead of the ones it generated for itself:
+
+```bash
+$EMBER_CLI gen-swap-certs --database-url "$DATABASE_URL" | kubectl apply -f -
+kubectl rollout restart statefulset/cln-swap -n ember-nodes
+kubectl logs -n ember-nodes cln-swap-0 -c copy-certs   # "installed cln-grpc certificates ..."
+```
+
+The Secret holds ember's CA key, as every per-user node's Secret does (cln-grpc
+won't start without its CA key), so don't save the command's output to a file.
+`infra/k8s/ember/deployment.yaml` already points `SWAP_NODE_GRPC_ADDR` at
+`cln-swap.ember-nodes.svc.cluster.local:19736`; then apply the network policy
+that keeps the explorer's plaintext port for poker only:
+
+```bash
+kubectl apply -f infra/k8s/ember/deployment.yaml -f infra/k8s/ember/networkpolicy.yaml
+```
+
 ### 8d. Users' on-chain asset wallets
 
 CLN's own wallet only holds L-BTC: it skips every output in another asset. So

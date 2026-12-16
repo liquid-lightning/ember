@@ -20,4 +20,10 @@ pub mod ember {
             tonic::include_proto!("ember.assets.v1");
         }
     }
+
+    pub mod explorer {
+        pub mod v1 {
+            tonic::include_proto!("ember.explorer.v1");
+        }
+    }
 }

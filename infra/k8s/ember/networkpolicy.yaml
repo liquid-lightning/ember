@@ -1,0 +1,41 @@
+# Who may connect to ember-server's pod, port by port. Once a NetworkPolicy
+# selects a pod, every ingress it doesn't allow is dropped, so each port
+# ember-server listens on is listed here. Enforced by k3s out of the box
+# (its built-in network policy controller); on a cluster whose CNI doesn't
+# enforce NetworkPolicy this has no effect, and the internal ports are
+# then only as private as their ClusterIP Service.
+#
+#   kubectl apply -f infra/k8s/ember/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ember-server
+  namespace: ember-nodes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ember-server
+  policyTypes:
+    - Ingress
+  ingress:
+    # Public gRPC (mTLS checks every caller itself) and Prometheus metrics:
+    # from anywhere, as before this policy existed.
+    - ports:
+        - port: 50051
+        - port: 9090
+    # Plain-HTTP price pairs, polled by every node pod's pricetiers-plugin
+    # (per-user nodes and cln-swap all live in this namespace).
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 8080
+    # Plaintext Explorer gRPC: poker's pods only.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: poker
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: poker
+      ports:
+        - port: 50052

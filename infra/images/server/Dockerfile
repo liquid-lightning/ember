@@ -16,5 +16,5 @@ RUN apt-get update && \
 
 COPY --from=builder /build/target/release/ember-server /usr/local/bin/ember-server
 
-EXPOSE 50051
+EXPOSE 50051 50052
 ENTRYPOINT ["/usr/local/bin/ember-server"]

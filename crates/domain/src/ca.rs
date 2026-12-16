@@ -71,8 +71,25 @@ impl CertificateAuthority {
         node_id: &str,
         namespace: &str,
     ) -> Result<IssuedCert, CertError> {
-        let dns_name = format!("cln-{node_id}.{namespace}.svc.cluster.local");
-        let sans = vec![dns_name, "cln".to_string(), "localhost".to_string()];
+        self.issue_service_server_cert(&format!("cln-{node_id}"), namespace)
+    }
+
+    /// Like [`Self::issue_server_cert`], for a CLN pod behind any k8s
+    /// `Service` name - the operator-managed swap-service node
+    /// (`infra/k8s/cln-swap`, Service `cln-swap`), whose cln-grpc
+    /// `ember-server`'s explorer reads gossip and swap records from.
+    pub fn issue_service_server_cert(
+        &self,
+        service: &str,
+        namespace: &str,
+    ) -> Result<IssuedCert, CertError> {
+        let dns_name = format!("{service}.{namespace}.svc.cluster.local");
+        let sans = vec![
+            dns_name,
+            service.to_string(),
+            "cln".to_string(),
+            "localhost".to_string(),
+        ];
 
         self.issue_leaf_cert(
             sans,
@@ -233,6 +250,30 @@ mod tests {
         assert!(sans
             .iter()
             .any(|s| s.contains("cln-abc123.ember-nodes.svc.cluster.local")));
+    }
+
+    #[test]
+    fn service_server_cert_covers_the_services_dns_name() {
+        let ca = CertificateAuthority::generate().unwrap();
+        let issued = ca
+            .issue_service_server_cert("cln-swap", "ember-nodes")
+            .unwrap();
+        let (_, pem) = x509_parser::pem::parse_x509_pem(issued.cert_pem.as_bytes()).unwrap();
+        let cert = pem.parse_x509().unwrap();
+        let sans: Vec<String> = cert
+            .subject_alternative_name()
+            .unwrap()
+            .unwrap()
+            .value
+            .general_names
+            .iter()
+            .map(|n| n.to_string())
+            .collect();
+        assert!(
+            sans.iter()
+                .any(|s| s.contains("cln-swap.ember-nodes.svc.cluster.local")),
+            "{sans:?}"
+        );
     }
 
     #[test]
