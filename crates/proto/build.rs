@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "../../proto/cln/assetswap.proto",
                 "../../proto/ember/scheduler.proto",
                 "../../proto/ember/assets.proto",
+                "../../proto/ember/explorer.proto",
             ],
             &["../../proto/cln", "../../proto/ember"],
         )?;

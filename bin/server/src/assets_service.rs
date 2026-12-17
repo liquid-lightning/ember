@@ -32,6 +32,19 @@ use proto::cln::node_client::NodeClient;
 
 use crate::faucet;
 
+/// An asset's reference price pair: the one that buys `asset_id`, paid in
+/// L-BTC when there's such a pair, else whichever pair buys it first.
+/// Shared with `explorer_service.rs`, so both APIs quote the same price.
+pub(crate) fn reference_pair<'a>(
+    pairs: &'a [domain::registry::PricePair],
+    asset_id: &str,
+) -> Option<&'a domain::registry::PricePair> {
+    pairs
+        .iter()
+        .filter(|p| p.to_asset == asset_id)
+        .min_by_key(|p| p.from_asset != "lbtc")
+}
+
 pub struct AssetsService {
     resolver: NodeResolver,
     config: Arc<Config>,
@@ -147,15 +160,11 @@ impl Assets for AssetsService {
                 precision: Some(a.precision),
                 // The asset's reference price: in L-BTC when there's such a
                 // pair, else whichever pair buys it first.
-                price: pairs
-                    .iter()
-                    .filter(|p| p.to_asset == a.id)
-                    .min_by_key(|p| p.from_asset != "lbtc")
-                    .map(|p| AssetPrice {
-                        from_asset: p.from_asset.clone(),
-                        rate_ppm: p.rate_ppm as u64,
-                        fee_base_msat: p.fee_base_msat as u64,
-                    }),
+                price: reference_pair(&pairs, &a.id).map(|p| AssetPrice {
+                    from_asset: p.from_asset.clone(),
+                    rate_ppm: p.rate_ppm as u64,
+                    fee_base_msat: p.fee_base_msat as u64,
+                }),
             })
             .collect();
         Ok(Response::new(ListAssetsResponse { assets }))

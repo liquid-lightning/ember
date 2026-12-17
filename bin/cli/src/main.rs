@@ -29,6 +29,16 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         return scheduler::gen_app_cert(database_url, out_cert, out_key).await;
     }
 
+    if let Command::GenSwapCerts {
+        database_url,
+        service,
+        namespace,
+        secret_name,
+    } = &cli.command
+    {
+        return scheduler::gen_swap_certs(database_url, service, namespace, secret_name).await;
+    }
+
     if let Command::SetIdleTimeout {
         database_url,
         seconds,
@@ -138,6 +148,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::ClnListFunds { spent } => cln::list_funds(channel, &cli.user_id, spent).await,
         Command::ClnListPeers => cln::list_peers(channel, &cli.user_id).await,
         Command::GenAppCert { .. } => unreachable!("handled before connecting"),
+        Command::GenSwapCerts { .. } => unreachable!("handled before connecting"),
         Command::SetIdleTimeout { .. } => unreachable!("handled before connecting"),
         Command::SetMaxNodes { .. } => unreachable!("handled before connecting"),
         Command::SetSwapService { .. }

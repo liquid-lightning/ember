@@ -2,6 +2,7 @@ mod assets_service;
 mod auth;
 mod channel_cache;
 mod config;
+mod explorer_service;
 mod faucet;
 mod idle_reaper;
 mod internal_http;
@@ -17,6 +18,7 @@ use metrics_exporter_prometheus::PrometheusBuilder;
 use node_resolver::NodeResolver;
 use proto::cln::node_server::NodeServer;
 use proto::ember::assets::v1::assets_server::AssetsServer;
+use proto::ember::explorer::v1::explorer_server::ExplorerServer;
 use proto::ember::scheduler::v1::scheduler_server::SchedulerServer;
 use scheduler::NodeScheduler;
 use std::time::Duration;
@@ -34,8 +36,16 @@ use config::Config;
 // logs "request" on arrival and "ok"/"failed" when it completes.
 fn request_span<B>(request: &http::Request<B>) -> tracing::Span {
     let conn = request.extensions().get::<TlsConnectInfo<TcpConnectInfo>>();
+    // The internal listener is plaintext: its connections carry a bare
+    // TcpConnectInfo instead.
     let peer = conn
         .and_then(|c| c.get_ref().remote_addr())
+        .or_else(|| {
+            request
+                .extensions()
+                .get::<TcpConnectInfo>()
+                .and_then(|c| c.remote_addr())
+        })
         .map(|a| a.to_string())
         .unwrap_or_else(|| "-".to_string());
     let caller = conn
@@ -219,6 +229,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // Public, read-only network data for public-facing services (poker):
+    // plaintext and cluster-internal like the HTTP listener above - see
+    // explorer_service.rs for why it needs no caller identity.
+    if config.swap_node_grpc_addr.is_none() {
+        tracing::warn!("SWAP_NODE_GRPC_ADDR is not set - the explorer can't reach the swap node");
+    }
+    let explorer = explorer_service::ExplorerService::new(
+        explorer_service::ClnSwapNode::new(channels.clone(), config.swap_node_grpc_addr.clone()),
+        registry.clone(),
+        config.supported_assets.clone(),
+    );
+    let internal_grpc_addr: std::net::SocketAddr = config.internal_grpc_addr.parse()?;
+    tokio::spawn(async move {
+        let result = Server::builder()
+            .layer(
+                TraceLayer::new_for_grpc()
+                    .make_span_with(request_span)
+                    .on_request(record_request)
+                    .on_response(log_response)
+                    .on_eos(log_eos)
+                    .on_failure(()),
+            )
+            .add_service(ExplorerServer::new(explorer))
+            .serve(internal_grpc_addr)
+            .await;
+        if let Err(e) = result {
+            tracing::error!(error = %e, "internal gRPC listener stopped");
+        }
+    });
+
     tokio::spawn(idle_reaper::run(
         registry.clone(),
         k8s.clone(),
@@ -233,6 +273,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         addr = %config.listen_addr,
         metrics_addr = %config.metrics_addr,
         internal_addr = %config.internal_addr,
+        internal_grpc_addr = %config.internal_grpc_addr,
         environment = ?config.environment,
         "ember-server starting"
     );

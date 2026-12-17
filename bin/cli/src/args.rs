@@ -65,6 +65,30 @@ pub enum Command {
         #[arg(long, default_value = "app-key.pem")]
         out_key: std::path::PathBuf,
     },
+    /// Prints a Kubernetes Secret (YAML, to stdout) holding cln-grpc
+    /// certificates for the swap-service node, issued by ember's own CA,
+    /// so ember-server's explorer can reach that node over mTLS like any
+    /// per-user node. Pipe it straight into the cluster:
+    /// `ember-cli gen-swap-certs | kubectl apply -f -`, then restart
+    /// cln-swap (infra/k8s/cln-swap copies the Secret in on start). The
+    /// output holds the CA key, as every node's Secret does (cln-grpc
+    /// refuses to start without it): don't save it anywhere. Talks to the
+    /// database directly, not to ember-server's gRPC endpoint.
+    GenSwapCerts {
+        /// Postgres connection string ember-server itself uses
+        /// (`DATABASE_URL`)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// The swap node's Service name - its certificate is issued for
+        /// `<service>.<namespace>.svc.cluster.local`.
+        #[arg(long, default_value = "cln-swap")]
+        service: String,
+        #[arg(long, default_value = "ember-nodes")]
+        namespace: String,
+        /// Name of the Secret to print.
+        #[arg(long, default_value = "cln-swap-certs")]
+        secret_name: String,
+    },
     /// Changes the idle-shutdown threshold (default 900s / 15 min):
     /// ember-server scales a node's pod to 0 replicas after this long with
     /// no proxied CLN RPC, and back up on next use. Read live by the idle

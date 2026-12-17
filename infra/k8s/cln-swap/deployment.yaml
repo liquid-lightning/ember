@@ -56,6 +56,40 @@ spec:
       labels:
         app.kubernetes.io/name: cln-swap
     spec:
+      # cln-grpc's certificates, issued by ember's own CA (`ember-cli
+      # gen-swap-certs | kubectl apply -f -`), so ember-server's explorer
+      # can reach this node over mTLS like any per-user node. Copied into
+      # the network directory before lightningd starts, replacing the ones
+      # cln-grpc generated for itself; its own client.pem/client-key.pem go
+      # too, since they were signed by the CA being replaced. Without the
+      # Secret (optional below) nothing is copied and cln-grpc keeps its
+      # self-generated CA, which ember can't connect to.
+      initContainers:
+        - name: copy-certs
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - |
+              dir=/root/.lightning/liquid-testnet
+              if [ -f /certs/server.pem ]; then
+                mkdir -p "$dir"
+                cp /certs/ca.pem /certs/ca-key.pem /certs/server.pem /certs/server-key.pem "$dir"/
+                rm -f "$dir"/client.pem "$dir"/client-key.pem
+                echo "installed cln-grpc certificates from cln-swap-certs"
+              else
+                echo "no cln-swap-certs Secret: keeping cln-grpc's own certificates"
+              fi
+          volumeMounts:
+            - name: data
+              mountPath: /root/.lightning
+            - name: certs
+              mountPath: /certs
+              readOnly: true
+      volumes:
+        - name: certs
+          secret:
+            secretName: cln-swap-certs
+            optional: true
       containers:
         - name: lightningd
           # Same image every per-user node runs (../../images/cln/) - the

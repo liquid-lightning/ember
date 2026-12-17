@@ -30,6 +30,51 @@ pub async fn gen_app_cert(
     Ok(())
 }
 
+pub async fn gen_swap_certs(
+    database_url: &str,
+    service: &str,
+    namespace: &str,
+    secret_name: &str,
+) -> Result<(), CliError> {
+    let registry = domain::registry::Registry::connect(database_url).await?;
+    registry.migrate().await?;
+    let ca = registry.load_or_create_ca().await?;
+    let server = ca.issue_service_server_cert(service, namespace)?;
+    print!(
+        "{}",
+        swap_certs_secret_yaml(
+            secret_name,
+            namespace,
+            &[
+                ("ca.pem", ca.ca_cert_pem()),
+                ("ca-key.pem", ca.ca_key_pem()),
+                ("server.pem", &server.cert_pem),
+                ("server-key.pem", &server.key_pem),
+            ],
+        )
+    );
+    eprintln!(
+        "printed Secret {namespace}/{secret_name} for {service}.{namespace}.svc.cluster.local; \
+         apply it, then restart the swap node: kubectl rollout restart statefulset/{service} -n {namespace}"
+    );
+    Ok(())
+}
+
+/// A Secret manifest with each PEM as a YAML literal block under
+/// `stringData`. PEM text is plain ASCII lines, so no escaping is needed.
+fn swap_certs_secret_yaml(name: &str, namespace: &str, files: &[(&str, &str)]) -> String {
+    let mut out = format!(
+        "apiVersion: v1\nkind: Secret\nmetadata:\n  name: {name}\n  namespace: {namespace}\ntype: Opaque\nstringData:\n"
+    );
+    for (file, pem) in files {
+        out.push_str(&format!("  {file}: |\n"));
+        for line in pem.trim_end().lines() {
+            out.push_str(&format!("    {line}\n"));
+        }
+    }
+    out
+}
+
 pub async fn set_idle_timeout(database_url: &str, seconds: i32) -> Result<(), CliError> {
     let registry = domain::registry::Registry::connect(database_url).await?;
     registry.migrate().await?;
@@ -229,4 +274,21 @@ pub async fn delete_node(channel: Channel, node_id: String) -> Result<(), CliErr
     client.delete_node(request).await?;
     println!("deleted");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::swap_certs_secret_yaml;
+
+    #[test]
+    fn secret_yaml_keeps_every_pem_line_as_a_literal_block() {
+        let pem = "-----BEGIN CERTIFICATE-----\nAAAA\nBBBB\n-----END CERTIFICATE-----\n";
+        let yaml = swap_certs_secret_yaml("cln-swap-certs", "ember-nodes", &[("ca.pem", pem)]);
+        assert_eq!(
+            yaml,
+            "apiVersion: v1\nkind: Secret\nmetadata:\n  name: cln-swap-certs\n  namespace: ember-nodes\n\
+             type: Opaque\nstringData:\n  ca.pem: |\n    -----BEGIN CERTIFICATE-----\n    AAAA\n    BBBB\n    \
+             -----END CERTIFICATE-----\n"
+        );
+    }
 }

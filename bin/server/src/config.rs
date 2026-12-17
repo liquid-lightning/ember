@@ -21,6 +21,7 @@ impl Environment {
 /// quotes (see `infra/k8s/cln-swap/deployment.yaml`). `id` is the opaque
 /// Liquid asset id `assetswap-plugin`/`pricetiers-plugin` already use as a
 /// plain string — never interpreted here either, just carried through.
+#[derive(Clone, Debug)]
 pub struct SupportedAsset {
     pub id: String,
     pub symbol: String,
@@ -64,6 +65,16 @@ pub struct Config {
     /// data every node's plugins poll, currently just the price pairs.
     /// Never exposed through the public LoadBalancer.
     pub internal_addr: String,
+    /// Plaintext, cluster-internal gRPC listener serving only
+    /// `ember.explorer.v1.Explorer` (`explorer_service.rs`): public,
+    /// read-only network data for public-facing services such as poker.
+    /// Like `internal_addr`, exposed only through a ClusterIP Service and
+    /// never the public LoadBalancer.
+    pub internal_grpc_addr: String,
+    /// The swap-service node's cln-grpc address (host:port), where the
+    /// explorer reads gossip and swap records from. `None` (unset) turns
+    /// the explorer's network calls off.
+    pub swap_node_grpc_addr: Option<String>,
     /// How node pods reach `internal_addr`, templated into each node's
     /// `PRICETIERS_EMBER_URL` (`manifests.rs`).
     pub internal_url: String,
@@ -118,6 +129,11 @@ impl Config {
             disable_mtls,
             database_url: required("DATABASE_URL")?,
             internal_addr: or_default("INTERNAL_ADDR", "0.0.0.0:8080"),
+            internal_grpc_addr: or_default("INTERNAL_GRPC_ADDR", "0.0.0.0:50052"),
+            swap_node_grpc_addr: std::env::var("SWAP_NODE_GRPC_ADDR")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
             internal_url: or_default(
                 "INTERNAL_URL",
                 &format!("http://ember-server-internal.{namespace}.svc.cluster.local:8080"),

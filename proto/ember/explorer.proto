@@ -1,0 +1,194 @@
+syntax = "proto3";
+
+package ember.explorer.v1;
+
+// Read-only, public data about the network, for public-facing services
+// such as poker (liquid-lightning/poker), which serves it as an open REST
+// API. Everything here is either visible to anyone through Lightning
+// gossip or part of ember's own public configuration (supported assets,
+// price pairs, the swap provider): no wallet, balance or per-user data.
+//
+// Served only on ember-server's cluster-internal gRPC listener
+// (INTERNAL_GRPC_ADDR, plaintext, reachable only from inside the cluster
+// and restricted further by infra/k8s/ember/networkpolicy.yaml), never on
+// the public mTLS listener. Network data is seen from the swap-service
+// node (infra/k8s/cln-swap): it runs all the time, takes part in gossip
+// and is the provider every swap goes through.
+//
+// Self-contained on purpose (no imports), so a client can vendor this one
+// file.
+service Explorer {
+	// Block height and sync state of the network, as the swap node sees it.
+	rpc GetNetworkStatus(GetNetworkStatusRequest) returns (NetworkStatus) {}
+	// Every node and public channel the swap node knows from gossip.
+	rpc GetGraph(GetGraphRequest) returns (Graph) {}
+	// The assets ember offers, with their reference prices.
+	rpc ListAssets(ListAssetsRequest) returns (ListAssetsResponse) {}
+	// The swap providers and the asset pairs they quote.
+	rpc ListSwapProviders(ListSwapProvidersRequest) returns (ListSwapProvidersResponse) {}
+	// What happened to one cross-asset swap, looked up by payment hash on
+	// the swap provider. NOT_FOUND when the provider has no swap with that
+	// hash.
+	rpc GetSwapTrace(GetSwapTraceRequest) returns (SwapTrace) {}
+}
+
+message GetNetworkStatusRequest {}
+
+message NetworkStatus {
+	// lightningd's network name, e.g. "liquid-testnet".
+	string network = 1;
+	// The last block the swap node has processed.
+	uint32 blockheight = 2;
+	// False while the node or its chain backend is still catching up.
+	bool synced = 3;
+	// lightningd's sync warnings, empty when synced.
+	repeated string warnings = 4;
+	// Hex node id of the node all of this is seen from (the swap node).
+	string observer_node_id = 5;
+}
+
+message GetGraphRequest {}
+
+message Graph {
+	repeated GraphNode nodes = 1;
+	repeated GraphChannel channels = 2;
+}
+
+message GraphNode {
+	// Hex node id (33-byte compressed pubkey).
+	string node_id = 1;
+	// From the node's own announcement; unset until one is received.
+	optional string alias = 2;
+	// Hex RGB colour from the node's announcement.
+	optional string color = 3;
+	// Unix time of the node's latest announcement.
+	optional uint32 last_timestamp = 4;
+}
+
+// One public channel. Gossip has a separate entry per direction; they are
+// merged here into one channel with up to two policies.
+message GraphChannel {
+	string short_channel_id = 1;
+	// Hex node ids, node1 < node2 (BOLT 7 order).
+	string node1 = 2;
+	string node2 = 3;
+	uint64 capacity_msat = 4;
+	// The asset the channel is in: "lbtc" for an ordinary channel, else a
+	// Liquid asset id. Asset channels are never announced, so gossip only
+	// carries "lbtc" channels today.
+	string asset = 5;
+	repeated ChannelPolicy policies = 6;
+}
+
+// One direction of a channel, set by its source node.
+message ChannelPolicy {
+	// Hex node id of the node that forwards in this direction.
+	string source = 1;
+	bool active = 2;
+	uint32 base_fee_msat = 3;
+	uint32 fee_ppm = 4;
+	uint32 cltv_delta = 5;
+	uint64 htlc_minimum_msat = 6;
+	uint64 htlc_maximum_msat = 7;
+	// Unix time of this direction's latest channel_update.
+	uint32 last_update = 8;
+}
+
+message ListAssetsRequest {}
+
+message ListAssetsResponse {
+	repeated Asset assets = 1;
+}
+
+message Asset {
+	// "lbtc" or a Liquid asset id.
+	string id = 1;
+	string symbol = 2;
+	string name = 3;
+	// Decimal places of one whole unit.
+	uint32 precision = 4;
+	// Unset when no price pair prices this asset.
+	optional AssetPrice price = 5;
+}
+
+// rate_ppm msat of from_asset per 1_000_000 msat of the asset, plus a flat
+// fee_base_msat of from_asset per swap.
+message AssetPrice {
+	string from_asset = 1;
+	uint64 rate_ppm = 2;
+	uint64 fee_base_msat = 3;
+}
+
+message ListSwapProvidersRequest {}
+
+message ListSwapProvidersResponse {
+	repeated SwapProvider providers = 1;
+}
+
+message SwapProvider {
+	// Hex node id.
+	string node_id = 1;
+	// From the provider's gossip announcement, when known.
+	optional string alias = 2;
+	// The pairs the provider quotes: pay from_asset, receive to_asset.
+	repeated SwapPair pairs = 3;
+}
+
+message SwapPair {
+	string from_asset = 1;
+	string to_asset = 2;
+	uint64 rate_ppm = 3;
+	uint64 fee_base_msat = 4;
+}
+
+message GetSwapTraceRequest {
+	// Hex, 64 characters.
+	string payment_hash = 1;
+}
+
+message SwapTrace {
+	enum State {
+		STATE_UNSPECIFIED = 0;
+		// The provider took leg 1 and is about to pay leg 2.
+		STATE_CLAIMED = 1;
+		// Leg 2 is on its way.
+		STATE_PAYING = 2;
+		// Leg 2 was paid, so leg 1 was settled.
+		STATE_COMPLETE = 3;
+		// Leg 2 failed, so leg 1 was failed back to the payer.
+		STATE_FAILED = 4;
+	}
+
+	string payment_hash = 1;
+	State state = 2;
+	// Hex node id of the swap provider.
+	string provider_node_id = 3;
+	// Payer to provider, in the asset the payer pays with.
+	SwapLeg leg1 = 4;
+	// Provider to payee, in the invoice's asset.
+	SwapLeg leg2 = 5;
+	// Unix time leg 2 started, when it has.
+	optional uint64 started_at = 6;
+}
+
+message SwapLeg {
+	enum Status {
+		STATUS_UNSPECIFIED = 0;
+		STATUS_PENDING = 1;
+		STATUS_COMPLETE = 2;
+		STATUS_FAILED = 3;
+	}
+
+	string asset = 1;
+	// Leg 1: what reached the provider. Leg 2: what the payee receives.
+	// Unset when the provider no longer knows it.
+	optional uint64 amount_msat = 2;
+	// Leg 2 only: routing fees the provider paid on the way to the payee.
+	optional uint64 fee_msat = 3;
+	// Leg 1: the absolute block height the HTLC expires at. Leg 2: the
+	// invoice's min_final_cltv_expiry (blocks).
+	optional uint32 cltv = 4;
+	Status status = 5;
+	// Unix time leg 2 completed.
+	optional uint64 completed_at = 6;
+}
