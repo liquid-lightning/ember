@@ -129,6 +129,10 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `NODE_STORAGE_CLASS` | no | cluster default | StorageClass for each node's PVC. |
 | `IDLE_REAP_INTERVAL_SECS` | no | `60` | How often the idle reaper checks for idle nodes. The idle timeout itself is a live DB setting - see `ember-cli set-idle-timeout`. |
 | `NODE_WAKE_TIMEOUT_SECS` | no | `30` | How long to wait for a woken node's pod to become ready before failing the triggering call. |
+| `SYNC_TIMES_UTC` | no | `00:00,12:00` | Times of day (UTC) when stopped nodes are started to catch up with the chain, then stopped again unless in use. |
+| `SYNC_INACTIVE_TIMES_UTC` | no | `00:00` | The same, for nodes unused for `SYNC_INACTIVE_AFTER_SECS`. |
+| `SYNC_INACTIVE_AFTER_SECS` | no | `1209600` (14 days) | See above. |
+| `SYNC_BATCH_SIZE` | no | `5` | How many nodes are synced at once; the next batch starts when the whole previous one is done. `0` turns scheduled syncs off. |
 | `SUPPORTED_ASSETS` | no | (none) | Comma-separated `id:symbol:name[:precision]` entries `ListAssets` offers (`precision` = decimal places, default 8). The swap service's own node_id/addr (connect-by-default) is a live DB setting now, not an env var - see `ember-cli set-swap-service` in "Testing cross-asset payments locally" above. |
 | `FAUCET_ELEMENTS_RPCCONNECT`, `FAUCET_ELEMENTS_RPCPORT`, `FAUCET_ELEMENTS_RPCUSER`, `FAUCET_ELEMENTS_RPCPASSWORD` | no | (none) | elementsd RPC for the testnet asset faucet; all four needed, else issued-asset faucets can't pay out. Faucets themselves are DB-managed: `ember-cli set-faucet`/`delete-faucet`/`list-faucets`, cooldown exemptions via `add-faucet-exempt`/`remove-faucet-exempt`/`list-faucet-exempt`. |
 | `FAUCET_ELEMENTS_WALLET` | no | `faucet` | elementsd wallet the asset faucet pays from. |
@@ -190,6 +194,14 @@ IDLE_REAP_INTERVAL_SECS=60
 # Seconds to wait for a scaled-down node's pod to become ready again before
 # failing a proxied call that triggered an automatic wake.
 NODE_WAKE_TIMEOUT_SECS=30
+
+# Stopped nodes are started at SYNC_TIMES_UTC to catch up with the chain (at
+# SYNC_INACTIVE_TIMES_UTC once unused for SYNC_INACTIVE_AFTER_SECS),
+# SYNC_BATCH_SIZE at a time. SYNC_BATCH_SIZE=0 turns this off.
+SYNC_TIMES_UTC=00:00,12:00
+SYNC_INACTIVE_TIMES_UTC=00:00
+SYNC_INACTIVE_AFTER_SECS=1209600
+SYNC_BATCH_SIZE=5
 
 # Address ember-server's gRPC service listens on.
 LISTEN_ADDR=0.0.0.0:50051

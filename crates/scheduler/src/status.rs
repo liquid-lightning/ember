@@ -18,6 +18,19 @@ pub fn phase_of(statefulset: Option<&StatefulSet>) -> NodePhase {
     let Some(statefulset) = statefulset else {
         return NodePhase::NotFound;
     };
+    // Checked before readiness: the pod still counts as ready for a few
+    // seconds after being scaled to 0, but it's on its way out. k8s itself
+    // defaults an absent `spec.replicas` to 1, so mirror that rather than
+    // reading an absent value as "stopped".
+    let wanted = statefulset
+        .spec
+        .as_ref()
+        .and_then(|s| s.replicas)
+        .unwrap_or(1);
+    if wanted == 0 {
+        return NodePhase::Stopped;
+    }
+
     let ready = statefulset
         .status
         .as_ref()
@@ -25,20 +38,7 @@ pub fn phase_of(statefulset: Option<&StatefulSet>) -> NodePhase {
         .unwrap_or(0);
 
     if ready >= 1 {
-        return NodePhase::Running;
-    }
-
-    // Not ready yet - distinguish "scaled to 0 on purpose" from "still
-    // starting up towards the desired replica count". k8s itself defaults
-    // an absent `spec.replicas` to 1, so mirror that rather than reading an
-    // absent value as "stopped".
-    let desired = statefulset
-        .spec
-        .as_ref()
-        .and_then(|s| s.replicas)
-        .unwrap_or(1);
-    if desired == 0 {
-        NodePhase::Stopped
+        NodePhase::Running
     } else {
         NodePhase::Provisioning
     }
@@ -77,7 +77,7 @@ mod tests {
     }
 
     #[test]
-    fn ready_replica_is_running_regardless_of_desired() {
+    fn ready_replica_is_running() {
         let sts = statefulset(Some(1), Some(1));
         assert_eq!(phase_of(Some(&sts)), NodePhase::Running);
     }
@@ -89,6 +89,9 @@ mod tests {
 
         let sts_with_stale_status = statefulset(Some(0), Some(0));
         assert_eq!(phase_of(Some(&sts_with_stale_status)), NodePhase::Stopped);
+
+        let sts_terminating = statefulset(Some(0), Some(1));
+        assert_eq!(phase_of(Some(&sts_terminating)), NodePhase::Stopped);
     }
 
     #[test]

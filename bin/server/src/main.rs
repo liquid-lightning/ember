@@ -8,7 +8,10 @@ mod idle_reaper;
 mod internal_http;
 mod node_proxy;
 mod node_resolver;
+mod node_sync;
 mod scheduler_service;
+mod swap_link;
+mod wake_service;
 
 use std::sync::Arc;
 
@@ -20,6 +23,7 @@ use proto::cln::node_server::NodeServer;
 use proto::ember::assets::v1::assets_server::AssetsServer;
 use proto::ember::explorer::v1::explorer_server::ExplorerServer;
 use proto::ember::scheduler::v1::scheduler_server::SchedulerServer;
+use proto::ember::wake::v1::wake_server::WakeServer;
 use scheduler::NodeScheduler;
 use std::time::Duration;
 
@@ -217,7 +221,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         k8s.clone(),
         config.node_wake_timeout,
     );
+    let wake = wake_service::WakeService::new(registry.clone(), resolver.clone(), channels.clone());
     let node_proxy = node_proxy::NodeProxy::new(resolver.clone());
+    let node_sync = node_sync::NodeSync {
+        registry: registry.clone(),
+        channels: channels.clone(),
+        resolver: resolver.clone(),
+    };
     let assets_service =
         assets_service::AssetsService::new(resolver, config.clone(), registry.clone());
 
@@ -259,12 +269,56 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // Wake, for the swap node only: mTLS against ember's CA like the public
+    // listener, and the service itself accepts one client CN
+    // (wake_service.rs). Cluster-internal: its Service is ClusterIP.
+    let internal_wake_addr: std::net::SocketAddr = config.internal_wake_addr.parse()?;
+    // Its own server cert: the swap node dials the internal Service's DNS
+    // name, which LISTENER_SANS (the public listener's) doesn't cover.
+    let wake_cert = ca.issue_listener_cert(vec![
+        "ember-server-internal".to_string(),
+        format!(
+            "ember-server-internal.{}.svc.cluster.local",
+            config.namespace
+        ),
+        "localhost".to_string(),
+    ])?;
+    let wake_tls = ServerTlsConfig::new()
+        .identity(Identity::from_pem(wake_cert.cert_pem, wake_cert.key_pem))
+        .client_ca_root(Certificate::from_pem(ca.ca_cert_pem()))
+        .client_auth_optional(false);
+    tokio::spawn(async move {
+        let server = match Server::builder().tls_config(wake_tls) {
+            Ok(server) => server,
+            Err(e) => {
+                tracing::error!(error = %e, "internal Wake listener: bad TLS config");
+                return;
+            }
+        };
+        let result = server
+            .layer(
+                TraceLayer::new_for_grpc()
+                    .make_span_with(request_span)
+                    .on_request(record_request)
+                    .on_response(log_response)
+                    .on_eos(log_eos)
+                    .on_failure(()),
+            )
+            .add_service(WakeServer::new(wake))
+            .serve(internal_wake_addr)
+            .await;
+        if let Err(e) = result {
+            tracing::error!(error = %e, "internal Wake listener stopped");
+        }
+    });
+
     tokio::spawn(idle_reaper::run(
         registry.clone(),
         k8s.clone(),
         channels.clone(),
         config.clone(),
     ));
+    tokio::spawn(node_sync.run(config.clone()));
 
     let scheduler_service =
         scheduler_service::SchedulerService::new(registry, ca, k8s, channels, config.clone());
@@ -274,6 +328,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         metrics_addr = %config.metrics_addr,
         internal_addr = %config.internal_addr,
         internal_grpc_addr = %config.internal_grpc_addr,
+        internal_wake_addr = %config.internal_wake_addr,
         environment = ?config.environment,
         "ember-server starting"
     );

@@ -71,6 +71,11 @@ pub struct Config {
     /// Like `internal_addr`, exposed only through a ClusterIP Service and
     /// never the public LoadBalancer.
     pub internal_grpc_addr: String,
+    /// Cluster-internal gRPC listener with mTLS (ember's CA), serving only
+    /// `ember.wake.v1.Wake` (`wake_service.rs`) to the swap node. Exposed
+    /// only through the ClusterIP Service, reachable only from cln-swap
+    /// (networkpolicy.yaml).
+    pub internal_wake_addr: String,
     /// The swap-service node's cln-grpc address (host:port), where the
     /// explorer reads gossip and swap records from. `None` (unset) turns
     /// the explorer's network calls off.
@@ -100,6 +105,15 @@ pub struct Config {
     /// How long `node_proxy`'s wake path waits for a scaled-down node's
     /// pod to become ready again before failing the triggering call.
     pub node_wake_timeout: std::time::Duration,
+    /// Times of day (UTC) when stopped nodes are started to catch up with
+    /// the chain (`node_sync.rs`).
+    pub sync_times: Vec<time::Time>,
+    /// The same, for nodes not used for `sync_inactive_after`.
+    pub sync_inactive_times: Vec<time::Time>,
+    pub sync_inactive_after: std::time::Duration,
+    /// How many nodes are synced at once, one batch after another; 0 turns
+    /// scheduled syncs off.
+    pub sync_batch_size: u32,
 }
 
 impl Config {
@@ -130,6 +144,7 @@ impl Config {
             database_url: required("DATABASE_URL")?,
             internal_addr: or_default("INTERNAL_ADDR", "0.0.0.0:8080"),
             internal_grpc_addr: or_default("INTERNAL_GRPC_ADDR", "0.0.0.0:50052"),
+            internal_wake_addr: or_default("INTERNAL_WAKE_ADDR", "0.0.0.0:50053"),
             swap_node_grpc_addr: std::env::var("SWAP_NODE_GRPC_ADDR")
                 .ok()
                 .map(|v| v.trim().to_string())
@@ -153,6 +168,12 @@ impl Config {
                 .collect(),
             idle_reap_interval: duration_secs_env("IDLE_REAP_INTERVAL_SECS", 60)?,
             node_wake_timeout: duration_secs_env("NODE_WAKE_TIMEOUT_SECS", 30)?,
+            sync_times: times_env("SYNC_TIMES_UTC", "00:00,12:00")?,
+            sync_inactive_times: times_env("SYNC_INACTIVE_TIMES_UTC", "00:00")?,
+            sync_inactive_after: duration_secs_env("SYNC_INACTIVE_AFTER_SECS", 14 * 24 * 3600)?,
+            sync_batch_size: or_default("SYNC_BATCH_SIZE", "5")
+                .parse()
+                .map_err(|e| format!("SYNC_BATCH_SIZE must be a whole number: {e}"))?,
             supported_assets: parse_supported_assets(&or_default("SUPPORTED_ASSETS", ""))?,
             faucet_elements: faucet_elements_from_env(),
             lbtc_faucet_url: or_default("LBTC_FAUCET_URL", "https://liquidtestnet.com/api/faucet"),
@@ -191,6 +212,23 @@ fn duration_secs_env(key: &str, default_secs: u64) -> Result<std::time::Duration
         .parse::<u64>()
         .map(std::time::Duration::from_secs)
         .map_err(|e| format!("{key} must be an integer number of seconds: {e}"))
+}
+
+/// Comma-separated times of day, e.g. `00:00,12:00`.
+fn times_env(key: &str, default: &str) -> Result<Vec<time::Time>, String> {
+    parse_times(&or_default(key, default)).map_err(|e| format!("{key}: {e}"))
+}
+
+fn parse_times(raw: &str) -> Result<Vec<time::Time>, String> {
+    raw.split(',')
+        .map(str::trim)
+        .map(|entry| {
+            entry
+                .split_once(':')
+                .and_then(|(h, m)| time::Time::from_hms(h.parse().ok()?, m.parse().ok()?, 0).ok())
+                .ok_or_else(|| format!("{entry:?} must be a time of day, HH:MM"))
+        })
+        .collect()
 }
 
 fn env_bool(key: &str) -> bool {
@@ -254,6 +292,15 @@ fn validate_mtls(environment: Environment, disable_mtls: bool) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_times_reads_a_list_and_rejects_nonsense() {
+        let hm = |h, m| time::Time::from_hms(h, m, 0).unwrap();
+        assert_eq!(parse_times("00:00, 12:30").unwrap(), [hm(0, 0), hm(12, 30)]);
+        for bad in ["", "12", "24:00", "12:60", "00:00,"] {
+            assert!(parse_times(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn disable_mtls_allowed_in_development() {

@@ -39,7 +39,7 @@
 ARG LIGHTNING_FORK_COMMIT=5c8a82500d801fa19514595e62e1d5eb6bf80c9c
 ARG ELEMENTS_VERSION=23.3.4
 # liquid-lightning/cln-plugins: assetswap-plugin and pricetiers-plugin.
-ARG CLN_PLUGINS_COMMIT=dc7512d6a36026169d6556d33767814cb1c0a87f
+ARG CLN_PLUGINS_COMMIT=a0a08d6d1dba10554b9040ae283a10ebe9dc8e08
 
 # --- elements-cli: the fork's bcli plugin invokes this (not bitcoin-cli) once
 # chainparams->is_elements is true for a Liquid network. Same pinned-release,
@@ -118,18 +118,22 @@ RUN uv run make install-program -j$(nproc)
 # on cln-grpc's certificates, so cln-grpc itself is stock. Loaded on every node,
 # payer and provider alike (entrypoint.sh): neither needs an asset-aware core
 # RPC field, so this is safe on a node that never holds an asset channel.
+# wakeup-plugin (wakeup-plugin/) is built the same way. It is autoloaded from
+# the plugin directory on every node, and disables itself unless wakeup-url is
+# set, which entrypoint.sh does only on the swap provider.
 ARG CLN_PLUGINS_COMMIT
 WORKDIR /opt/cln-plugins
 RUN git clone https://github.com/liquid-lightning/cln-plugins.git . && \
     git checkout "${CLN_PLUGINS_COMMIT}"
 RUN set -e; \
-    for dir in swap-plugin pricetier-plugin; do \
+    for dir in swap-plugin pricetier-plugin wakeup-plugin; do \
       cargo build --release --manifest-path "${dir}/Cargo.toml" \
         --config 'patch.crates-io.cln-plugin.path="/opt/lightningd/plugins"' \
         --config 'patch.crates-io.cln-rpc.path="/opt/lightningd/cln-rpc"'; \
     done; \
     install -m 755 swap-plugin/target/release/assetswap-plugin \
         pricetier-plugin/target/release/pricetiers-plugin \
+        wakeup-plugin/target/release/wakeup-plugin \
         /tmp/lightning_install/libexec/c-lightning/plugins/
 WORKDIR /opt/lightningd
 

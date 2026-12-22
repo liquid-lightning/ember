@@ -160,6 +160,17 @@ spec:
               value: "100000000000"
             - name: CLN_ANNOUNCE_ADDR
               value: "api.liqhtning.net:19735"
+            # wakeup-plugin: wake a stopped user node when an HTLC arrives
+            # for it, holding the HTLC at most WAKEUP_TIMEOUT seconds
+            # (capped at 60) while ember-server starts it and connects it
+            # here. Uses the wake-client cert from the cln-swap-certs Secret
+            # (`ember-cli gen-swap-certs`), mounted at /certs below.
+            - name: WAKEUP_URL
+              value: "https://ember-server-internal.ember-nodes.svc.cluster.local:50053"
+            - name: WAKEUP_CERT_DIR
+              value: /certs
+            - name: WAKEUP_TIMEOUT
+              value: "60"
           ports:
             - name: p2p
               containerPort: 19735
@@ -168,6 +179,9 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /root/.lightning
+            - name: certs
+              mountPath: /certs
+              readOnly: true
           readinessProbe:
             tcpSocket:
               port: grpc
