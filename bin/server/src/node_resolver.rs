@@ -104,13 +104,26 @@ impl NodeResolver {
         node: &NodeRecord,
         timeout: Duration,
     ) -> Result<WakeOutcome, Status> {
-        let lock = self
-            .waking
-            .lock()
-            .unwrap()
-            .entry(node.id)
-            .or_default()
-            .clone();
+        self.start(node, timeout, true).await
+    }
+
+    /// `ensure_running` for a periodic catch-up sync (`node_sync.rs`): the
+    /// wake doesn't count as the user being active.
+    pub async fn wake_for_sync(
+        &self,
+        node: &NodeRecord,
+        timeout: Duration,
+    ) -> Result<WakeOutcome, Status> {
+        self.start(node, timeout, false).await
+    }
+
+    async fn start(
+        &self,
+        node: &NodeRecord,
+        timeout: Duration,
+        is_activity: bool,
+    ) -> Result<WakeOutcome, Status> {
+        let lock = self.lock_of(node.id);
         let result = tokio::time::timeout(timeout, async {
             let _guard = lock.lock().await;
             // Whoever held the lock before us may have just woken it.
@@ -123,17 +136,69 @@ impl NodeResolver {
             if current.phase == "running" {
                 return Ok(WakeOutcome::AlreadyRunning);
             }
-            self.wake(&current, timeout).await?;
+            self.wake(&current, timeout, is_activity).await?;
             Ok(WakeOutcome::Woken)
         })
         .await
         .unwrap_or_else(|_| Err(Status::deadline_exceeded("node did not wake up in time")));
-        // Drop the map entry once nobody else holds or awaits this lock.
+        self.forget_lock(node.id, lock);
+        result
+    }
+
+    /// Stops a node that `wake_for_sync` started, unless someone has used it
+    /// since `node` was read. Returns whether it was stopped. Holds the
+    /// node's wake lock, so a user arriving right now waits, then wakes it.
+    pub async fn stop_if_unused(&self, node: &NodeRecord) -> Result<bool, Status> {
+        let lock = self.lock_of(node.id);
+        let result = {
+            let _guard = lock.lock().await;
+            self.stop_if_unused_locked(node).await
+        };
+        self.forget_lock(node.id, lock);
+        result
+    }
+
+    async fn stop_if_unused_locked(&self, node: &NodeRecord) -> Result<bool, Status> {
+        let internal = |e: sqlx::Error| Status::internal(e.to_string());
+        let k8s_error = |e: scheduler::Error| Status::unavailable(format!("scaling node: {e}"));
+        let Some(current) = self.registry.get(node.id).await.map_err(internal)? else {
+            return Ok(false);
+        };
+        // `provisioning` means the user's app is waiting for it (NodeInfo).
+        if current.last_active_at != node.last_active_at || current.phase == "provisioning" {
+            return Ok(false);
+        }
+        let node_id = node.id.to_string();
+        self.k8s
+            .scale(&node_id, &node.namespace, 0)
+            .await
+            .map_err(k8s_error)?;
+        self.channels.evict(&node.grpc_addr);
+        let stopped = self
+            .registry
+            .set_stopped_if_unused(node.id, node.last_active_at)
+            .await
+            .map_err(internal)?;
+        if !stopped {
+            // Someone began using it in between: bring it back.
+            self.k8s
+                .scale(&node_id, &node.namespace, 1)
+                .await
+                .map_err(k8s_error)?;
+        }
+        Ok(stopped)
+    }
+
+    fn lock_of(&self, id: uuid::Uuid) -> Arc<tokio::sync::Mutex<()>> {
+        self.waking.lock().unwrap().entry(id).or_default().clone()
+    }
+
+    /// Drops the map entry once nobody else holds or awaits this lock.
+    fn forget_lock(&self, id: uuid::Uuid, lock: Arc<tokio::sync::Mutex<()>>) {
         let mut waking = self.waking.lock().unwrap();
         if Arc::strong_count(&lock) == 2 {
-            waking.remove(&node.id);
+            waking.remove(&id);
         }
-        result
     }
 
     /// Scales `node`'s StatefulSet back to 1 replica and blocks until
@@ -141,7 +206,12 @@ impl NodeResolver {
     /// the StatefulSet's own Service DNS name, not a pod IP, so it's still
     /// correct after this returns — no re-fetch needed. Scaling to 1 is
     /// idempotent, so a node NodeInfo already started is just waited for.
-    async fn wake(&self, node: &NodeRecord, timeout: Duration) -> Result<(), Status> {
+    async fn wake(
+        &self,
+        node: &NodeRecord,
+        timeout: Duration,
+        is_activity: bool,
+    ) -> Result<(), Status> {
         let node_id = node.id.to_string();
         let started = std::time::Instant::now();
         tracing::info!(node_id = %node.id, "waking stopped node");
@@ -154,7 +224,9 @@ impl NodeResolver {
             })?;
         // Counts as activity, so the next reaper tick doesn't stop it again
         // before whoever woke it gets to use it.
-        let _ = self.registry.touch_activity(node.id).await;
+        if is_activity {
+            let _ = self.registry.touch_activity(node.id).await;
+        }
         self.k8s
             .wait_ready(&node_id, &node.namespace, timeout)
             .await

@@ -16,6 +16,7 @@ set -euo pipefail
 : "${ASSETCHAN_ELEMENTS_WALLET:=}"
 : "${CLN_ALIAS:=}"
 : "${CLN_DUAL_FUND:=1}"
+: "${CLN_WATCHTIME_BLOCKS:=2016}"
 : "${DUAL_FUND_MATCH_PERCENT:=0}"
 : "${DUAL_FUND_MAX_SAT:=}"
 : "${DUAL_FUND_MAX_ASSET_UNITS:=}"
@@ -69,6 +70,14 @@ bitcoin-rpcport=${BITCOIN_RPCPORT}
 bitcoin-rpcuser=${BITCOIN_RPCUSER}
 bitcoin-rpcpassword=${BITCOIN_RPCPASSWORD}
 EOF
+
+# How many blocks a peer that force-closes waits for its funds, i.e. how long
+# this node has to answer if it broadcast an old state. lightningd's default
+# (144, or 6 on testnets) assumes Bitcoin's 10-minute blocks and a node that is
+# always up; Liquid's take a minute, and ember stops idle nodes, syncing them
+# once or twice a day. 2016 (~33 hours) is the most a CLN peer accepts.
+# Applies to channels opened from now on.
+echo "watchtime-blocks=${CLN_WATCHTIME_BLOCKS}" >> "${conf_file}"
 
 # The node's public name in gossip (what wallets/explorers show for it);
 # unset = lightningd's own random adjective+noun. Max 32 bytes.

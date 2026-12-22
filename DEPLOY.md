@@ -744,6 +744,16 @@ $EMBER_CLI set-idle-timeout --database-url "$DATABASE_URL" <seconds>   # default
 $EMBER_CLI set-max-nodes    --database-url "$DATABASE_URL" <count>
 ```
 
+Stopped nodes are started at 00:00 and 12:00 UTC to catch up with the chain
+(only at 00:00 once unused for 14 days), 5 at a time, and stopped again unless
+in use. Change this with the `SYNC_*` env vars on the ember-server deployment;
+see `dev/README.md`.
+
+New channels give a node 2016 blocks (about 33 hours) to answer a peer that
+broadcasts an old channel state (`CLN_WATCHTIME_BLOCKS` in the CLN image).
+Keep that well above the longest gap between two syncs. Channels opened before
+this was set keep their old, much shorter delay.
+
 ---
 
 ## Postgres backups

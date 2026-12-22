@@ -8,6 +8,7 @@ mod idle_reaper;
 mod internal_http;
 mod node_proxy;
 mod node_resolver;
+mod node_sync;
 mod scheduler_service;
 mod swap_link;
 mod wake_service;
@@ -222,6 +223,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let wake = wake_service::WakeService::new(registry.clone(), resolver.clone(), channels.clone());
     let node_proxy = node_proxy::NodeProxy::new(resolver.clone());
+    let node_sync = node_sync::NodeSync {
+        registry: registry.clone(),
+        channels: channels.clone(),
+        resolver: resolver.clone(),
+    };
     let assets_service =
         assets_service::AssetsService::new(resolver, config.clone(), registry.clone());
 
@@ -271,7 +277,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // name, which LISTENER_SANS (the public listener's) doesn't cover.
     let wake_cert = ca.issue_listener_cert(vec![
         "ember-server-internal".to_string(),
-        format!("ember-server-internal.{}.svc.cluster.local", config.namespace),
+        format!(
+            "ember-server-internal.{}.svc.cluster.local",
+            config.namespace
+        ),
         "localhost".to_string(),
     ])?;
     let wake_tls = ServerTlsConfig::new()
@@ -309,6 +318,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         channels.clone(),
         config.clone(),
     ));
+    tokio::spawn(node_sync.run(config.clone()));
 
     let scheduler_service =
         scheduler_service::SchedulerService::new(registry, ca, k8s, channels, config.clone());
