@@ -54,7 +54,10 @@ impl Env {
     pub fn load() -> Result<Self> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".state/env");
         let text = std::fs::read_to_string(&path).with_context(|| {
-            format!("{} not found - start the infra with `task e2e:up`", path.display())
+            format!(
+                "{} not found - start the infra with `task e2e:up`",
+                path.display()
+            )
         })?;
         let file: HashMap<&str, &str> = text
             .lines()

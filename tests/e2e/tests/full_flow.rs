@@ -84,7 +84,11 @@ async fn full_flow_with_asset_payments_and_swaps() -> Result<()> {
     env.mine(6).await?; // announcement depth
     let alice_carol = alice.lbtc_scid_to(&carol).await?;
     let bob_carol = bob.lbtc_scid_to(&carol).await?;
-    for (u, scid) in [(&alice, &bob_carol), (&dave, &alice_carol), (&dave, &bob_carol)] {
+    for (u, scid) in [
+        (&alice, &bob_carol),
+        (&dave, &alice_carol),
+        (&dave, &bob_carol),
+    ] {
         eventually(
             &format!("{} to learn channel {scid}", u.name),
             GOSSIP_WAIT,
@@ -98,7 +102,10 @@ async fn full_flow_with_asset_payments_and_swaps() -> Result<()> {
     let bolt11 = bob.invoice("lbtc-plain", 100_000_000).await?;
     alice.xpay(&bolt11).await?;
     let (paid, received, _) = bob.invoice_state("lbtc-plain").await?;
-    ensure!(paid && received == 100_000_000, "bob's L-BTC invoice: paid={paid} received={received}");
+    ensure!(
+        paid && received == 100_000_000,
+        "bob's L-BTC invoice: paid={paid} received={received}"
+    );
 
     // ------------------------------------------------------------------
     step("ember lists the asset with its price, and the swap service");
@@ -107,9 +114,18 @@ async fn full_flow_with_asset_payments_and_swaps() -> Result<()> {
         .iter()
         .find(|a| a.id == asset)
         .ok_or_else(|| anyhow::anyhow!("ListAssets doesn't offer {asset}"))?;
-    let price = tknb.price.as_ref().ok_or_else(|| anyhow::anyhow!("no price for {asset}"))?;
-    ensure!(price.from_asset == LBTC && price.rate_ppm == 1_000_000, "price: {price:?}");
-    ensure!(listed.iter().any(|a| a.id == LBTC), "ListAssets doesn't offer lbtc");
+    let price = tknb
+        .price
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("no price for {asset}"))?;
+    ensure!(
+        price.from_asset == LBTC && price.rate_ppm == 1_000_000,
+        "price: {price:?}"
+    );
+    ensure!(
+        listed.iter().any(|a| a.id == LBTC),
+        "ListAssets doesn't offer lbtc"
+    );
     let swap = alice.assets().swap_service().await?;
     ensure!(
         swap == Some((env.swap_node_id.clone(), env.swap_service_addr())),
@@ -122,7 +138,8 @@ async fn full_flow_with_asset_payments_and_swaps() -> Result<()> {
         .assets()
         .create_invoice(&asset, 300_000_000, "asset-seed", "seed")
         .await?;
-    env.swap_cli(&["assetchan-pay", &seed.bolt11, &asset]).await?;
+    env.swap_cli(&["assetchan-pay", &seed.bolt11, &asset])
+        .await?;
     eventually("alice's asset balance", Duration::from_secs(60), || async {
         Ok((alice.asset_balance_msat(&asset).await? == 300_000_000).then_some(()))
     })
@@ -139,14 +156,21 @@ async fn full_flow_with_asset_payments_and_swaps() -> Result<()> {
         .assets()
         .pay_invoice(&inv.wrapped, None, Some(asset.clone()), None)
         .await?;
-    ensure!(paid.status == "complete", "alice's direct asset payment: {paid:?}");
+    ensure!(
+        paid.status == "complete",
+        "alice's direct asset payment: {paid:?}"
+    );
     expect_invoice_paid(&bob, "asset-direct", 100_000_000, &paid.payment_preimage).await?;
     expect_balance(&bob, &asset, bob_before + 100_000_000).await?;
     // 100_000_000 plus the swap service's forwarding fee, in the asset.
-    eventually("alice's asset balance to drop by the payment", Duration::from_secs(30), || async {
-        let left = alice.asset_balance_msat(&asset).await?;
-        Ok((left <= 200_000_000 && left >= 200_000_000 - 1_000_000).then_some(()))
-    })
+    eventually(
+        "alice's asset balance to drop by the payment",
+        Duration::from_secs(30),
+        || async {
+            let left = alice.asset_balance_msat(&asset).await?;
+            Ok((left <= 200_000_000 && left >= 200_000_000 - 1_000_000).then_some(()))
+        },
+    )
     .await?;
 
     // ------------------------------------------------------------------
@@ -171,21 +195,28 @@ async fn full_flow_with_asset_payments_and_swaps() -> Result<()> {
             .find(|a| a.id == asset)
             .and_then(|a| a.price.as_ref())
             .map(|p| p.rate_ppm);
-        ensure!(rate == Some(1_500_000), "ListAssets price after change: {rate:?}");
+        ensure!(
+            rate == Some(1_500_000),
+            "ListAssets price after change: {rate:?}"
+        );
 
         let inv = bob
             .assets()
             .create_invoice(&asset, 10_000_000, "price-check", "price check")
             .await?;
         // Nodes poll ember every 30s (pricetiers-ember-refresh-secs).
-        let quote = eventually("dave's quote to use the new price", Duration::from_secs(90), || {
-            let wrapped = inv.wrapped.clone();
-            let assets = dave.assets();
-            async move {
-                let q = assets.quote_invoice(wrapped).await?;
-                Ok((q.rate_ppm == 1_500_000).then_some(q))
-            }
-        })
+        let quote = eventually(
+            "dave's quote to use the new price",
+            Duration::from_secs(90),
+            || {
+                let wrapped = inv.wrapped.clone();
+                let assets = dave.assets();
+                async move {
+                    let q = assets.quote_invoice(wrapped).await?;
+                    Ok((q.rate_ppm == 1_500_000).then_some(q))
+                }
+            },
+        )
         .await?;
         ensure!(quote.fee_base_msat == 1_000, "quote fee: {quote:?}");
         Ok(())
@@ -211,7 +242,10 @@ async fn swap_payment(env: &Env, payer: &User, payee: &User, label: &str, msat: 
         .create_invoice(asset, msat, label, "asset paid in L-BTC")
         .await?;
     let quote = payer.assets().quote_invoice(&inv.wrapped).await?;
-    ensure!(quote.from_asset == LBTC, "quote should be in L-BTC: {quote:?}");
+    ensure!(
+        quote.from_asset == LBTC,
+        "quote should be in L-BTC: {quote:?}"
+    );
     // The payer prices with the very table ember gave the swap service.
     ensure!(quote.rate_ppm == 1_000_000, "quote rate: {quote:?}");
     let medium = quote
@@ -220,20 +254,30 @@ async fn swap_payment(env: &Env, payer: &User, payee: &User, label: &str, msat: 
         .find(|t| t.name == "medium")
         .ok_or_else(|| anyhow::anyhow!("no medium tier: {quote:?}"))?
         .from_amount_msat;
-    println!("{} quoted {medium} msat L-BTC for {msat} msat of the asset", payer.name);
+    println!(
+        "{} quoted {medium} msat L-BTC for {msat} msat of the asset",
+        payer.name
+    );
 
     let paid = payer
         .assets()
         .pay_invoice(&inv.wrapped, None, Some(LBTC.to_string()), None)
         .await?;
-    ensure!(paid.status == "complete", "{}'s swap payment: {paid:?}", payer.name);
+    ensure!(
+        paid.status == "complete",
+        "{}'s swap payment: {paid:?}",
+        payer.name
+    );
 
     expect_invoice_paid(payee, label, msat, &paid.payment_preimage).await?;
     expect_balance(payee, asset, payee_before + msat).await?;
 
     // Spent what was quoted, plus at most the 1% leg-1 routing budget.
     let spent = eventually(
-        &format!("{}'s L-BTC balance to drop by the quoted amount", payer.name),
+        &format!(
+            "{}'s L-BTC balance to drop by the quoted amount",
+            payer.name
+        ),
         Duration::from_secs(30),
         || async {
             let spent = payer_before.saturating_sub(payer.asset_balance_msat(LBTC).await?);
@@ -253,7 +297,11 @@ async fn swap_payment(env: &Env, payer: &User, payee: &User, label: &str, msat: 
 async fn expect_invoice_paid(payee: &User, label: &str, msat: u64, preimage: &str) -> Result<()> {
     let (paid, received, payee_preimage) = payee.invoice_state(label).await?;
     ensure!(paid, "{}'s invoice {label} isn't paid", payee.name);
-    ensure!(received == msat, "{}'s invoice {label}: received {received}, want {msat}", payee.name);
+    ensure!(
+        received == msat,
+        "{}'s invoice {label}: received {received}, want {msat}",
+        payee.name
+    );
     ensure!(
         payee_preimage == preimage,
         "preimage mismatch on {label}: payer got {preimage}, payee has {payee_preimage}"
