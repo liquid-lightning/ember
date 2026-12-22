@@ -70,7 +70,7 @@ pub enum Command {
     /// so ember-server's explorer can reach that node over mTLS like any
     /// per-user node. Pipe it straight into the cluster:
     /// `ember-cli gen-swap-certs | kubectl apply -f -`, then restart
-    /// cln-swap (infra/k8s/cln-swap copies the Secret in on start). The
+    /// cln-swap (the infra repo's cln-swap manifest copies the Secret in on start). The
     /// output holds the CA key, as every node's Secret does (cln-grpc
     /// refuses to start without it): don't save it anywhere. Talks to the
     /// database directly, not to ember-server's gRPC endpoint.

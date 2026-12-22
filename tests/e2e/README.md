@@ -19,6 +19,8 @@ task e2e:down       # tear down
   unless `EMBER_E2E_ALLOW_CONTEXT=<context>` is set.
 - `docker`, `kubectl`, `cargo`, `python3`, `nc`.
 - The `ember-client` repo checked out next to `ember` (`../ember-client`).
+- The private `infra` repo, which has the Kubernetes manifests, checked out next
+  to `ember` (`../infra`), or `EMBER_INFRA_DIR` set to where it is.
 - Images: the CLN image ember-server defaults to (`CLN_IMAGE` in
   `bin/server/src/config.rs`) is built from `infra/images/cln` if missing,
   which takes a while the first time; override with `EMBER_E2E_CLN_IMAGE`.
@@ -28,7 +30,7 @@ task e2e:down       # tear down
 
 `infra/up.sh` creates namespace `ember-e2e` (labelled `ember.dev/e2e=true`;
 `down.sh` only ever deletes a namespace with that label) from the real
-manifests in `infra/k8s/`, rewritten to that namespace:
+manifests in the infra repo, rewritten to that namespace:
 
 - Postgres (throwaway, `infra/postgres.yaml`) and elementsd (liquid-regtest)
   with a funded `faucet` wallet and one issued test asset (`TKNB`)

@@ -11,7 +11,7 @@
 #   (liquid-evm-swap plus dual-funded channels on Liquid, asset channels too)
 #
 # One shared image for every role (ordinary per-user nodes AND the swap-service
-# node, infra/k8s/cln-swap/) -- which plugins actually load is runtime config
+# node, cln-swap in the infra repo) -- which plugins actually load is runtime config
 # (entrypoint.sh's ASSETSWAP_MODE/ASSETSWAP_PROVIDER/PRICETIERS_EMBER_URL/ASSETCHAN_ASSETS), not a
 # build-time choice. This branch's own design doc (contrib/assetchan/DESIGN.md)
 # deliberately keeps the core C delta for asset channels minimal (one feature bit
@@ -44,7 +44,7 @@ ARG CLN_PLUGINS_COMMIT=defbee7d983b674179b8e3505693ebb77c9e1553
 
 # --- elements-cli: the fork's bcli plugin invokes this (not bitcoin-cli) once
 # chainparams->is_elements is true for a Liquid network. Same pinned-release,
-# checksum-verified approach as ../../k8s/elementsd/Dockerfile.
+# checksum-verified approach as ../elementsd/Dockerfile.
 FROM debian:bookworm-slim AS elements-cli
 ARG ELEMENTS_VERSION
 ARG TARGETARCH

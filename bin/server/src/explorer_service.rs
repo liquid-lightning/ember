@@ -5,7 +5,7 @@
 // identity: everything it returns is public anyway (gossip, or ember's own
 // public configuration).
 //
-// Network data comes from the swap-service node (infra/k8s/cln-swap) over
+// Network data comes from the swap-service node (the infra repo's cln-swap manifest) over
 // its cln-grpc, with ember's shared client identity (`ChannelCache`). It is
 // the one node that always runs, takes part in gossip, and holds every
 // swap's record. Both data sources sit behind traits (`SwapNode`,

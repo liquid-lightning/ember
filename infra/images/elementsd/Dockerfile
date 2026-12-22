@@ -2,7 +2,7 @@
 #
 # elementsd image for the ember-nodes cluster: the single shared Liquid node
 # every CLN pod ember-server creates talks to over RPC (see this directory's
-# deployment.yaml and the root infra/README.md's "bitcoind-credentials"
+# deployment.yaml and the infra repo's "bitcoind-credentials"
 # secret). Pinned release binary, checked against the release's own
 # SHA256SUMS -- same approach as liquid-merged's contrib/liquid-poc/Dockerfile.
 

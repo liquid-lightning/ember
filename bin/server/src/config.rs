@@ -18,7 +18,7 @@ impl Environment {
 
 /// One entry of `SUPPORTED_ASSETS` — an asset `ListAssets` can offer, matching
 /// whatever `cln-swap`'s own `PRICETIERS_PAIRS`/`ASSETCHAN_ASSETS` actually
-/// quotes (see `infra/k8s/cln-swap/deployment.yaml`). `id` is the opaque
+/// quotes (see the infra repo's cln-swap manifest). `id` is the opaque
 /// Liquid asset id `assetswap-plugin`/`pricetiers-plugin` already use as a
 /// plain string — never interpreted here either, just carried through.
 #[derive(Clone, Debug)]
@@ -130,7 +130,7 @@ impl Config {
 
     /// Every field comes from an env var - see `dev/README.md` / `dev/.env.example`
     /// for what each one means and its local-dev default. In prod they're set on the
-    /// container directly (`infra/k8s/deployment.yaml`); for local dev, `main.rs`
+    /// container directly (the infra repo's ember manifest); for local dev, `main.rs`
     /// loads `dev/.env` (gitignored, copied from `dev/.env.example`) before this runs.
     pub fn from_env() -> Result<Self, String> {
         let environment = Environment::parse(&required("ENVIRONMENT")?)?;

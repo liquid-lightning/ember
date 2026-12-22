@@ -3,7 +3,7 @@ name: Publish image
 # Manual only: Actions tab -> "Publish image" -> "Run workflow". Pick the
 # branch/tag to build from in the dropdown. Pushes to GitHub Container Registry
 # (ghcr.io/<owner>/ember-server) with the workflow's own GITHUB_TOKEN: no
-# secrets to set up. New packages are private; see DEPLOY.md "Private images".
+# secrets to set up. New packages are private; see the infra repo's DEPLOY.md "Private images".
 on:
   workflow_dispatch:
     inputs:
@@ -46,7 +46,7 @@ jobs:
             type=sha
             type=raw,value=${{ inputs.tag }},enable=${{ inputs.tag != '' }}
 
-      # amd64 only: matches typical cluster nodes (see DEPLOY.md step 1), and
+      # amd64 only: matches typical cluster nodes (see the infra repo's DEPLOY.md step 1), and
       # building Rust for arm64 under QEMU on a hosted runner is very slow.
       - uses: docker/build-push-action@v6
         with:

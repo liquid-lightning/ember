@@ -1,5 +1,5 @@
 # Local dev stack: Postgres, elementsd (Liquid), a standalone CLN node, and
-# a standalone swap-service CLN node (see infra/k8s/cln-swap/deployment.yaml
+# a standalone swap-service CLN node (see the infra repo's cln-swap manifest
 # for what it's for) - "standalone" meaning neither is wired into
 # ember-server's own registry/orchestration, which only manages nodes it
 # creates itself via RegisterNode against a real Kubernetes cluster. Both
@@ -41,7 +41,7 @@ services:
 
   elementsd:
     build:
-      context: ../infra/k8s/elementsd
+      context: ../infra/images/elementsd
     command:
       - -chain=liquid-regtest
       - -datadir=/data

@@ -178,7 +178,7 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
         },
         // Every node ember-server itself provisions is a per-user payer,
         // never the shared swap-provider (that's cln-swap, deployed
-        // separately and statically - infra/k8s/cln-swap/deployment.yaml
+        // separately and statically - the infra repo's cln-swap manifest
         // - with ASSETSWAP_MODE=server). Written explicitly, same as
         // infra/images/cln/entrypoint.sh's own default, so it's never
         // left implicit which role a node's config actually renders.

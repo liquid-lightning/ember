@@ -80,7 +80,7 @@ impl CertificateAuthority {
 
     /// Like [`Self::issue_server_cert`], for a CLN pod behind any k8s
     /// `Service` name - the operator-managed swap-service node
-    /// (`infra/k8s/cln-swap`, Service `cln-swap`), whose cln-grpc
+    /// (the infra repo's cln-swap manifest, Service `cln-swap`), whose cln-grpc
     /// `ember-server`'s explorer reads gossip and swap records from.
     pub fn issue_service_server_cert(
         &self,

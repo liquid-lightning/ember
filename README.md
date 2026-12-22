@@ -31,7 +31,7 @@ infra/
                    commit of a CLN fork that adds Liquid support - see the
                    Dockerfile's own header comment)
   images/server/  Dockerfile for ember-server itself
-  k8s/            namespace, RBAC, Deployment, and secret templates (ember/ and elementsd/)
+  images/elementsd/  Dockerfile for the shared elementsd
 dev/
   .env.example      template for local env vars; copy to dev/.env (gitignored)
   docker-compose.yml  Postgres/elementsd/standalone CLN node for local dev
@@ -98,7 +98,7 @@ cargo run --package cli --bin ember-cli -- --user-id <id> cln-getinfo
 Every setting is an env var (`bin/server/src/config.rs`). For local dev,
 `ember-server` loads `dev/.env` automatically if present - see `dev/README.md` for
 what each var does and defaults to. In a real cluster they're set directly on the
-container instead (`infra/k8s/ember/deployment.yaml`, `DATABASE_URL` from a k8s Secret).
+container instead (`DATABASE_URL` from a k8s Secret).
 
 Build the CLN image before registering any nodes — the StatefulSet references it by
 tag. This builds CLN from source from a pinned fork commit (see the Dockerfile's
@@ -108,9 +108,7 @@ header comment) and takes several minutes, not seconds:
 docker build -t ember/cln:liquid-evm-swap-5c8a825-defbee7 infra/images/cln
 ```
 
-Tag it to match whatever `CLN_IMAGE`/`infra/k8s/ember/deployment.yaml`'s
-`CLN_IMAGE` and `infra/k8s/cln-swap/deployment.yaml`'s `image:` actually
-reference. It names the two commits pinned in `infra/images/cln/Dockerfile`:
+Tag it to match ember-server's `CLN_IMAGE` and the swap node's image. It names the two commits pinned in `infra/images/cln/Dockerfile`:
 `LIGHTNING_FORK_COMMIT`, then `CLN_PLUGINS_COMMIT`. Change it whenever the image
 changes: nodes don't pull a tag they already have.
 
@@ -121,18 +119,8 @@ cluster can pull from first.
 
 ## Deploying to a real cluster
 
-```bash
-kubectl apply -f infra/k8s/ember/namespace.yaml
-kubectl apply -f infra/k8s/ember/rbac.yaml
-# fill in infra/k8s/ember/secrets.example.yaml with real values, then:
-kubectl apply -f <your-filled-in-secrets>.yaml
-docker build -t ember/server:latest -f infra/images/server/Dockerfile .
-kubectl apply -f infra/k8s/ember/deployment.yaml
-```
-
-See `infra/README.md` for the full walkthrough - image push steps, what
-each certificate is and which ones (almost all of them) are generated
-automatically rather than by hand, and how to verify the deployment.
+The Kubernetes manifests and the deployment guide are in a separate, private
+`infra` repo. Only the image build files (`infra/images/`) are here.
 
 ## Testing
 
@@ -192,10 +180,10 @@ which turns it into an open REST API:
 It is served only on a second, plaintext gRPC listener (`INTERNAL_GRPC_ADDR`,
 default `:50052`) behind the ClusterIP Service `ember-server-internal`, never on
 the public mTLS listener, and checks no caller identity: everything it returns
-is public anyway. `infra/k8s/ember/networkpolicy.yaml` lets only poker's pods
+is public anyway. The deployment's network policy lets only poker's pods
 connect to that port. The data comes from the swap node (`SWAP_NODE_GRPC_ADDR`),
 which ember reaches over mTLS once `ember-cli gen-swap-certs` has given it
-certificates from ember's CA (DEPLOY.md, step 8c').
+certificates from ember's CA.
 
 Asset channels are never announced, so the graph has only ordinary L-BTC
 channels: gossip says nothing about asset channels.

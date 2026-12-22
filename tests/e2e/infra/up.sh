@@ -10,7 +10,7 @@
 # and port-forwards ember-server's gRPC and Postgres to localhost. Everything
 # the tests need to find it is written to tests/e2e/.state/env.
 #
-# Reuses the real manifests in infra/k8s/ (rewritten to the e2e namespace),
+# Reuses the real manifests from the infra repo (rewritten to the e2e namespace),
 # so the tests exercise the actual deployment, not a test-only copy. Never
 # touches any other namespace; down.sh deletes this one.
 set -euo pipefail
@@ -18,6 +18,8 @@ set -euo pipefail
 E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "$E2E_DIR/../.." && pwd)"
 STATE="$E2E_DIR/.state"
+# The private infra repo, checked out next to this one by default.
+MANIFESTS="${EMBER_INFRA_DIR:-$REPO_ROOT/../infra}/ember/k8s"
 
 NS="${EMBER_E2E_NAMESPACE:-ember-e2e}"
 GRPC_PORT="${EMBER_E2E_GRPC_PORT:-50151}"
@@ -29,6 +31,11 @@ RPC_USER=ember
 RPC_PASS=embertest
 
 log() { echo "--- $* ---"; }
+
+if [ ! -d "$MANIFESTS" ]; then
+    echo "no manifests at $MANIFESTS: clone the infra repo next to ember, or set EMBER_INFRA_DIR" >&2
+    exit 1
+fi
 
 # --- safety ------------------------------------------------------------------
 CTX="$(kubectl config current-context)"
@@ -78,7 +85,7 @@ if ! docker image inspect "$CLN_IMAGE" >/dev/null 2>&1; then
     docker build -t "$CLN_IMAGE" "$REPO_ROOT/infra/images/cln"
 fi
 docker image inspect "$ELEMENTSD_IMAGE" >/dev/null 2>&1 ||
-    docker build -t "$ELEMENTSD_IMAGE" "$REPO_ROOT/infra/k8s/elementsd"
+    docker build -t "$ELEMENTSD_IMAGE" "$REPO_ROOT/infra/images/elementsd"
 docker build -q -t ember/server:e2e -f "$REPO_ROOT/infra/images/server/Dockerfile" "$REPO_ROOT" >/dev/null
 # A content-derived tag: the kubelet caches images by tag, so reusing
 # ":e2e" across rebuilds could silently run a stale server.
@@ -90,7 +97,7 @@ echo "server: $SERVER_IMAGE  cln: $CLN_IMAGE"
 log "namespace $NS"
 kubectl create namespace "$NS" >/dev/null
 kubectl label namespace "$NS" ember.dev/e2e=true >/dev/null
-render "$REPO_ROOT/infra/k8s/ember/rbac.yaml" | kubectl apply -f - >/dev/null
+render "$MANIFESTS/ember/rbac.yaml" | kubectl apply -f - >/dev/null
 kubectl create secret generic elementsd-credentials -n "$NS" \
     --from-literal=rpcuser="$RPC_USER" --from-literal=rpcpassword="$RPC_PASS" >/dev/null
 kubectl create secret generic bitcoind-credentials -n "$NS" \
@@ -101,7 +108,7 @@ kubectl create secret generic ember-database -n "$NS" \
 
 log "postgres + elementsd"
 kubectl apply -n "$NS" -f "$E2E_DIR/infra/postgres.yaml" >/dev/null
-render "$REPO_ROOT/infra/k8s/elementsd/deployment.yaml" | kubectl apply -f - >/dev/null
+render "$MANIFESTS/elementsd/deployment.yaml" | kubectl apply -f - >/dev/null
 kubectl rollout status -n "$NS" deployment/postgres --timeout=180s
 kubectl rollout status -n "$NS" statefulset/elementsd --timeout=300s
 until elements getblockchaininfo >/dev/null 2>&1; do sleep 2; done
@@ -140,7 +147,7 @@ echo "asset: $ASSET"
 
 # --- ember-server --------------------------------------------------------------
 log "ember-server"
-render "$REPO_ROOT/infra/k8s/ember/deployment.yaml" | kubectl apply -f - >/dev/null
+render "$MANIFESTS/ember/deployment.yaml" | kubectl apply -f - >/dev/null
 kubectl set image -n "$NS" deployment/ember-server ember-server="$SERVER_IMAGE" >/dev/null
 kubectl set env -n "$NS" deployment/ember-server \
     CLN_IMAGE="$CLN_IMAGE" \
@@ -149,7 +156,7 @@ kubectl set env -n "$NS" deployment/ember-server \
 
 # --- cln-swap (the swap provider) ----------------------------------------------
 log "cln-swap"
-render "$REPO_ROOT/infra/k8s/cln-swap/deployment.yaml" |
+render "$MANIFESTS/cln-swap/deployment.yaml" |
     sed -E -e "s#image: ember/cln:[A-Za-z0-9._-]+#image: $CLN_IMAGE#" \
         -e "s/[0-9a-f]{64}/$ASSET/" |
     kubectl apply -f - >/dev/null

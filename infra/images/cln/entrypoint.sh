@@ -100,7 +100,7 @@ echo "important-plugin=${PLUGIN_DIR}/assetswap-plugin" >> "${conf_file}"
 echo "important-plugin=${PLUGIN_DIR}/pricetiers-plugin" >> "${conf_file}"
 
 # "client" (default - every per-user node) or "server" (cln-swap only -
-# see infra/k8s/cln-swap/deployment.yaml). Written explicitly either way,
+# see the infra repo's cln-swap manifest). Written explicitly either way,
 # never left to assetswap-plugin's own default, so which role a node
 # plays is always visible in its rendered config, not implicit. See
 # cln-plugins' swap-plugin/src/config.rs Mode doc comment for exactly

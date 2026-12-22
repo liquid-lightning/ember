@@ -41,7 +41,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "--- building disposable elementsd image ---"
-docker build -q -t ember/elementsd:it infra/k8s/elementsd >/dev/null
+docker build -q -t ember/elementsd:it infra/images/elementsd >/dev/null
 
 echo "--- starting disposable Postgres and elementsd ---"
 docker rm -f "$PG_CONTAINER" "$ELEMENTSD_CONTAINER" >/dev/null 2>&1 || true

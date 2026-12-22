@@ -1,7 +1,7 @@
 # Throwaway Postgres for the e2e namespace only - no PVC (emptyDir), since
 # the whole namespace is deleted after every run anyway. Production points
 # ember-server at a managed database via the ember-database secret instead
-# (infra/README.md); up.sh creates that secret pointing here.
+# (infra repo, ember/README.md); up.sh creates that secret pointing here.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

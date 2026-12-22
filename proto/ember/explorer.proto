@@ -10,9 +10,9 @@ package ember.explorer.v1;
 //
 // Served only on ember-server's cluster-internal gRPC listener
 // (INTERNAL_GRPC_ADDR, plaintext, reachable only from inside the cluster
-// and restricted further by infra/k8s/ember/networkpolicy.yaml), never on
+// and restricted further by the deployment's network policy), never on
 // the public mTLS listener. Network data is seen from the swap-service
-// node (infra/k8s/cln-swap): it runs all the time, takes part in gossip
+// node (cln-swap): it runs all the time, takes part in gossip
 // and is the provider every swap goes through.
 //
 // Self-contained on purpose (no imports), so a client can vendor this one

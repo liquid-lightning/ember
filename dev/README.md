@@ -11,7 +11,7 @@ cp dev/.env.example dev/.env
 On startup, `main.rs` loads `dev/.env` automatically via `dotenvy::from_path`, so you
 no longer need to export these by hand before `cargo run`. The file is a no-op
 anywhere it doesn't exist (CI, the prod image), since it's never shipped there - prod
-sets the same env vars directly on the container (see `infra/k8s/ember/deployment.yaml`).
+sets the same env vars directly on the container (see the infra repo's ember manifest).
 
 ## `docker-compose.yml`
 
@@ -20,7 +20,7 @@ docker compose -f dev/docker-compose.yml up -d
 ```
 
 Brings up Postgres, elementsd (Liquid), a standalone CLN node, and a
-standalone swap-service CLN node (see `infra/k8s/cln-swap/deployment.yaml`
+standalone swap-service CLN node (see the infra repo's cln-swap manifest
 for what it's for) - both built from the same `infra/images/cln` image
 (which plugins/config are active is runtime env vars, not a different
 image per role - see that Dockerfile's own header comment). The Compose

@@ -2,7 +2,7 @@
 // plugins - no mTLS, unlike the public gRPC listener, since the data here
 // (price pairs) is public anyway and the plugins have no ember client
 // identity to present. Bound on its own port and exposed only through a
-// ClusterIP Service (infra/k8s/ember/deployment.yaml), never the
+// ClusterIP Service (the infra repo's ember manifest), never the
 // LoadBalancer.
 use axum::extract::State;
 use axum::http::StatusCode;
