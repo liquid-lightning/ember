@@ -112,6 +112,9 @@ Tag it to match ember-server's `CLN_IMAGE` and the swap node's image. It names t
 `LIGHTNING_FORK_COMMIT`, then `CLN_PLUGINS_COMMIT`. Change it whenever the image
 changes: nodes don't pull a tag they already have.
 
+The **CLN image** workflow (Actions tab → CLN image → Run workflow) publishes the
+same image to `ghcr.io/liquid-lightning/ember-cln`, under that tag.
+
 If your cluster's nodes don't share your local Docker image cache (true for a
 real remote cluster, but not Docker Desktop's own built-in Kubernetes, which
 shares the host's Docker daemon directly), push that image to a registry the

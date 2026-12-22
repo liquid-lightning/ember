@@ -1,0 +1,109 @@
+name: CLN image
+
+# The Core Lightning image that both the users' nodes and the swap node
+# (cln-swap) run: one image, the role is set by environment variables
+# (infra/images/cln/entrypoint.sh).
+#
+# - Pull requests and pushes to main that change the image: build only.
+# - Actions tab -> "CLN image" -> "Run workflow": build and publish to
+#   ghcr.io/<owner>/ember-cln, with the workflow's own GITHUB_TOKEN.
+#
+# The published tag is the one in ember-server's default CLN_IMAGE
+# (bin/server/src/config.rs), plus :sha-<short>. Nodes don't pull a tag they
+# already have, so a published tag is never overwritten: change it there when
+# the image changes. For a change that leaves both pinned commits as they are,
+# add a suffix, e.g. liquid-evm-swap-5c8a825-defbee7-2.
+on:
+  pull_request:
+    paths:
+      - infra/images/cln/**
+      - .github/workflows/cln-image.yml
+  push:
+    branches: [main]
+    paths:
+      - infra/images/cln/**
+      - .github/workflows/cln-image.yml
+  workflow_dispatch:
+
+# Separate groups per event, so a push never cancels a publish.
+concurrency:
+  group: cln-image-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cln-image:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Build and publish' || 'Build' }}
+    # Not for pull requests from forks: they would run their own Dockerfile on
+    # the self-hosted runners.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ci-runners
+    # Compiles lightningd and the plugins from source.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/ember-cln
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the image tag and check it against the pinned commits
+        id: tag
+        run: |
+          set -euo pipefail
+          dockerfile=infra/images/cln/Dockerfile
+          tag=$(sed -nE 's/.*"CLN_IMAGE", *"ember\/cln:([A-Za-z0-9._-]+)".*/\1/p' bin/server/src/config.rs)
+          lightning=$(sed -nE 's/^ARG LIGHTNING_FORK_COMMIT=([0-9a-f]{40})$/\1/p' "$dockerfile")
+          plugins=$(sed -nE 's/^ARG CLN_PLUGINS_COMMIT=([0-9a-f]{40})$/\1/p' "$dockerfile")
+          if [ -z "$tag" ] || [ -z "$lightning" ] || [ -z "$plugins" ]; then
+            echo "::error::Can't read the tag from config.rs or the pinned commits from $dockerfile"
+            exit 1
+          fi
+          pins="${lightning:0:7}-${plugins:0:7}"
+          case "$tag" in
+            *-"$pins" | *-"$pins"-*) ;;
+            *)
+              echo "::error::CLN_IMAGE's tag in config.rs is $tag, but $dockerfile pins $pins"
+              exit 1
+              ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check that the tag isn't published yet
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$TAG" >/dev/null 2>&1; then
+            echo "::error::$IMAGE:$TAG is already published. Change the tag in bin/server/src/config.rs and in the infra repo."
+            exit 1
+          fi
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ steps.tag.outputs.tag }}
+            type=sha
+
+      # amd64 only, like ember-server (publish.yml).
+      - uses: docker/build-push-action@v6
+        with:
+          context: infra/images/cln
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'workflow_dispatch' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Registry cache, as in publish.yml. Pull requests only read it.
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref={0}:buildcache,mode=max', env.IMAGE) || '' }}
