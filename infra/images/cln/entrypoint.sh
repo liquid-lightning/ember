@@ -121,9 +121,12 @@ if [ -n "${ASSETSWAP_GRPC_PORT}" ]; then
 fi
 
 # The swap provider only: wakeup-plugin wakes a stopped user node through
-# ember-server when an HTLC arrives for it. It is autoloaded on every node and
-# disables itself where these are unset.
+# ember-server when an HTLC arrives for it. Loaded only where WAKEUP_URL is
+# set, and declared before its options: lightningd autoloads just the plugins
+# it was built with, and rejects options of a plugin it hasn't loaded. Not
+# important-plugin: if it stops, HTLCs are forwarded as without it.
 if [ -n "${WAKEUP_URL:-}" ]; then
+    echo "plugin=${PLUGIN_DIR}/wakeup-plugin" >> "${conf_file}"
     echo "wakeup-url=${WAKEUP_URL}" >> "${conf_file}"
     echo "wakeup-cert-dir=${WAKEUP_CERT_DIR:-/certs}" >> "${conf_file}"
     echo "wakeup-timeout=${WAKEUP_TIMEOUT:-60}" >> "${conf_file}"

@@ -38,8 +38,9 @@
 
 ARG LIGHTNING_FORK_COMMIT=5c8a82500d801fa19514595e62e1d5eb6bf80c9c
 ARG ELEMENTS_VERSION=23.3.4
-# liquid-lightning/cln-plugins: assetswap-plugin and pricetiers-plugin.
-ARG CLN_PLUGINS_COMMIT=a0a08d6d1dba10554b9040ae283a10ebe9dc8e08
+# liquid-lightning/cln-plugins: assetswap-plugin, pricetiers-plugin and
+# wakeup-plugin. Must be a commit on a pushed branch: the build clones it.
+ARG CLN_PLUGINS_COMMIT=defbee7d983b674179b8e3505693ebb77c9e1553
 
 # --- elements-cli: the fork's bcli plugin invokes this (not bitcoin-cli) once
 # chainparams->is_elements is true for a Liquid network. Same pinned-release,
@@ -118,9 +119,8 @@ RUN uv run make install-program -j$(nproc)
 # on cln-grpc's certificates, so cln-grpc itself is stock. Loaded on every node,
 # payer and provider alike (entrypoint.sh): neither needs an asset-aware core
 # RPC field, so this is safe on a node that never holds an asset channel.
-# wakeup-plugin (wakeup-plugin/) is built the same way. It is autoloaded from
-# the plugin directory on every node, and disables itself unless wakeup-url is
-# set, which entrypoint.sh does only on the swap provider.
+# wakeup-plugin (wakeup-plugin/) is built the same way. entrypoint.sh loads it
+# only where WAKEUP_URL is set, i.e. on the swap provider.
 ARG CLN_PLUGINS_COMMIT
 WORKDIR /opt/cln-plugins
 RUN git clone https://github.com/liquid-lightning/cln-plugins.git . && \

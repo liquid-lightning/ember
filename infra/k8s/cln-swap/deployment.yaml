@@ -76,8 +76,13 @@ spec:
                 cp /certs/ca.pem /certs/ca-key.pem /certs/server.pem /certs/server-key.pem "$dir"/
                 rm -f "$dir"/client.pem "$dir"/client-key.pem
                 echo "installed cln-grpc certificates from cln-swap-certs"
+                if [ ! -f /certs/wake-client.pem ] || [ ! -f /certs/wake-client-key.pem ]; then
+                  echo "WARNING: cln-swap-certs has no wake-client certificate:" \
+                    "wakeup-plugin will be off. Run ember-cli gen-swap-certs again"
+                fi
               else
                 echo "no cln-swap-certs Secret: keeping cln-grpc's own certificates"
+                echo "WARNING: wakeup-plugin will be off without its certificates"
               fi
           volumeMounts:
             - name: data
@@ -94,7 +99,7 @@ spec:
         - name: lightningd
           # Same image every per-user node runs (../../images/cln/) - the
           # plugins turned on below are what makes this node the provider.
-          image: ember/cln:liquid-evm-swap-46d1575
+          image: ember/cln:liquid-evm-swap-5c8a825-defbee7
           # See infra/k8s/ember/deployment.yaml's identical comment: this
           # locally-built image is never pushed anywhere, so a plain
           # cluster must not try to re-pull it.

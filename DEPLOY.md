@@ -138,7 +138,7 @@ PLATFORM=linux/amd64   # or linux/arm64; check with: kubectl get nodes -o wide
 
 # CLN node image: compiles a Liquid-enabled CLN fork from source, so it takes several minutes.
 docker buildx build --platform $PLATFORM \
-  -t $REG/ember-cln:liquid-evm-swap-46d1575 --push infra/images/cln
+  -t $REG/ember-cln:liquid-evm-swap-5c8a825-defbee7 --push infra/images/cln
 
 # ember-server: the build context is the repo root.
 docker buildx build --platform $PLATFORM \
@@ -475,7 +475,7 @@ env:
   - name: ENVIRONMENT
     value: production               # DISABLE_MTLS is refused in production
   - name: CLN_IMAGE
-    value: <REG>/ember-cln:liquid-evm-swap-46d1575
+    value: <REG>/ember-cln:liquid-evm-swap-5c8a825-defbee7
   - name: LIGHTNING_NETWORK
     value: liquid-testnet           # must match elementsd's chain (see step 0)
   - name: LISTENER_SANS
@@ -601,7 +601,7 @@ cd light-app
 
 In `infra/k8s/cln-swap/deployment.yaml`, set:
 
-- `image` to `<REG>/ember-cln:liquid-evm-swap-46d1575`
+- `image` to `<REG>/ember-cln:liquid-evm-swap-5c8a825-defbee7`
 - `LIGHTNINGD_NETWORK` to match `LIGHTNING_NETWORK` (both default to `liquid-testnet`)
 - `ASSETCHAN_ASSETS` to **your** issued asset ids. The hardcoded id belongs to a
   different chain.
@@ -649,6 +649,17 @@ $EMBER_CLI gen-swap-certs --database-url "$DATABASE_URL" | kubectl apply -f -
 kubectl rollout restart statefulset/cln-swap -n ember-nodes
 kubectl logs -n ember-nodes cln-swap-0 -c copy-certs   # "installed cln-grpc certificates ..."
 ```
+
+The same Secret holds the certificate `wakeup-plugin` uses to ask ember-server
+to start a stopped user node when a payment arrives for it, so do this even
+without an explorer. Check that the plugin is on:
+
+```bash
+kubectl logs -n ember-nodes cln-swap-0 | grep -i wakeup   # "waking stopped peers through https://..."
+```
+
+If it's off, the log says why. A Secret made before `gen-swap-certs` issued
+`wake-client.pem` needs to be generated again.
 
 The Secret holds ember's CA key, as every per-user node's Secret does (cln-grpc
 won't start without its CA key), so don't save the command's output to a file.

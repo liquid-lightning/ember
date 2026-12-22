@@ -154,7 +154,7 @@ impl Config {
                 &format!("http://ember-server-internal.{namespace}.svc.cluster.local:8080"),
             ),
             namespace,
-            cln_image: or_default("CLN_IMAGE", "ember/cln:liquid-evm-swap-46d1575"),
+            cln_image: or_default("CLN_IMAGE", "ember/cln:liquid-evm-swap-5c8a825-defbee7"),
             bitcoind_secret_name: or_default("BITCOIND_SECRET_NAME", "bitcoind-credentials"),
             network: or_default("LIGHTNING_NETWORK", "liquid-regtest"),
             storage_size: or_default("NODE_STORAGE_SIZE", "1Gi"),
