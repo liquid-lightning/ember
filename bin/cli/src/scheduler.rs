@@ -40,6 +40,8 @@ pub async fn gen_swap_certs(
     registry.migrate().await?;
     let ca = registry.load_or_create_ca().await?;
     let server = ca.issue_service_server_cert(service, namespace)?;
+    // wakeup-plugin's identity for ember-server's Wake service.
+    let waker = ca.issue_swap_waker_cert()?;
     print!(
         "{}",
         swap_certs_secret_yaml(
@@ -50,6 +52,8 @@ pub async fn gen_swap_certs(
                 ("ca-key.pem", ca.ca_key_pem()),
                 ("server.pem", &server.cert_pem),
                 ("server-key.pem", &server.key_pem),
+                ("wake-client.pem", &waker.cert_pem),
+                ("wake-client-key.pem", &waker.key_pem),
             ],
         )
     );

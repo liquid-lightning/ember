@@ -66,4 +66,12 @@ dave --L-BTC--> alice --L-BTC--> swap <--L-BTC-- bob
 8. **Live price change**: `ember-cli set-price-pair` shows up in
    `ListAssets` and in a node's own quote within one poll interval.
 
+`tests/wake_flow.rs`: paying a user whose node ember stopped for being idle.
+cln-swap holds the HTLC and asks ember-server's Wake service to start the
+node; the payment must finish within 60s. It also checks that five parallel
+payments cause one scale-up, and that a node that can't start makes the
+payment fail at about 60s instead of hanging. It needs a CLN image that
+includes cln-plugins' `wakeup-plugin` (`CLN_PLUGINS_COMMIT` in
+`infra/images/cln/Dockerfile`).
+
 A full run takes a few minutes once images exist.

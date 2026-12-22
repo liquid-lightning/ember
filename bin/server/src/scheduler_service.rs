@@ -5,8 +5,6 @@ use std::time::{Duration, Instant};
 use bip39::Mnemonic;
 use domain::ca::CertificateAuthority;
 use domain::registry::{NewNode, Registry};
-use proto::cln::node_client::NodeClient;
-use proto::cln::ConnectRequest;
 use proto::ember::scheduler::v1::scheduler_server::Scheduler;
 use proto::ember::scheduler::v1::{
     ChallengeRequest, ChallengeResponse, DeleteNodeRequest, DeleteNodeResponse, ListNodesRequest,
@@ -23,17 +21,12 @@ use uuid::Uuid;
 use crate::auth;
 use crate::channel_cache::ChannelCache;
 use crate::config::Config;
+use crate::swap_link;
 
 /// How long a `GetChallenge` nonce stays redeemable. Short enough that a
 /// leaked/logged challenge is useless well before anyone could act on it;
 /// long enough to cover a slow mobile round trip through CSR generation.
 const CHALLENGE_TTL: Duration = Duration::from_secs(300);
-
-/// connect_to_swap_service retries: 2s, 4s, 8s, 15s, 15s... - about 1.5
-/// minutes in all, enough to cover lightningd finishing its own startup.
-const SWAP_CONNECT_ATTEMPTS: u32 = 8;
-const SWAP_CONNECT_FIRST_RETRY: Duration = Duration::from_secs(2);
-const SWAP_CONNECT_MAX_RETRY: Duration = Duration::from_secs(15);
 
 struct PendingChallenge {
     challenge: Vec<u8>,
@@ -78,65 +71,14 @@ impl SchedulerService {
     }
 
     /// Fire-and-forget: connects `node` to the configured swap service by
-    /// peer address, no channel. Called from `get_node_info` whenever a
+    /// peer address, no channel, and records its Lightning node ID if not
+    /// known yet (see `swap_link`). Called from `get_node_info` whenever a
     /// node transitions into `Running` (first boot or waking from idle) -
     /// never surfaced as an error to the caller, since `get_node_info`
     /// itself must not fail just because the swap service happens to be
-    /// unreachable right now. No-op if `ember-cli set-swap-service` has
-    /// never configured one.
-    fn connect_to_swap_service(&self, grpc_addr: String) {
-        let registry = self.registry.clone();
-        let channels = self.channels.clone();
-        tokio::spawn(async move {
-            let (node_id, addr) = match registry.swap_service().await {
-                Ok(Some(pair)) => pair,
-                Ok(None) => return,
-                Err(e) => {
-                    tracing::warn!(error = %e, "reading swap service config");
-                    return;
-                }
-            };
-            let Some((host, port)) = addr.rsplit_once(':') else {
-                tracing::warn!(addr, "swap service addr must be host:port");
-                return;
-            };
-            let Ok(port) = port.parse::<u32>() else {
-                tracing::warn!(addr, "swap service addr port must be numeric");
-                return;
-            };
-            // Retried: "Running" means the pod's gRPC port is up, but
-            // lightningd can still be finishing startup (or the swap node
-            // briefly unreachable), and a single failed attempt would leave
-            // the node unconnected until its next wake.
-            let mut delay = SWAP_CONNECT_FIRST_RETRY;
-            for attempt in 1..=SWAP_CONNECT_ATTEMPTS {
-                let result = async {
-                    let channel = channels.get_or_connect(&grpc_addr).await?;
-                    let mut client = NodeClient::new(channel);
-                    client
-                        .connect_peer(ConnectRequest {
-                            id: node_id.clone(),
-                            host: Some(host.to_string()),
-                            port: Some(port),
-                        })
-                        .await?;
-                    Ok::<(), Status>(())
-                }
-                .await;
-                match result {
-                    Ok(()) => return,
-                    Err(e) if attempt < SWAP_CONNECT_ATTEMPTS => {
-                        tracing::debug!(error = %e, grpc_addr, attempt, "swap service connect failed, retrying");
-                        channels.evict(&grpc_addr);
-                        tokio::time::sleep(delay).await;
-                        delay = (delay * 2).min(SWAP_CONNECT_MAX_RETRY);
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, grpc_addr, "connecting new node to swap service");
-                    }
-                }
-            }
-        });
+    /// unreachable right now.
+    fn connect_to_swap_service(&self, node: domain::registry::NodeRecord) {
+        swap_link::spawn_with_retries(self.registry.clone(), self.channels.clone(), node);
     }
 
     fn remember_challenge(&self, node_id: Vec<u8>, challenge: Vec<u8>) {
@@ -444,7 +386,7 @@ impl Scheduler for SchedulerService {
                 // restart the idle clock from the moment it's usable.
                 self.channels.evict(&record.grpc_addr);
                 let _ = self.registry.touch_activity(id).await;
-                self.connect_to_swap_service(record.grpc_addr.clone());
+                self.connect_to_swap_service(record.clone());
             }
             // Best-effort: a failed write here just means the registry
             // reflects stale phase until the next status check.

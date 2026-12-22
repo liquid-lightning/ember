@@ -38,6 +38,11 @@ spec:
             # from poker's pods (networkpolicy.yaml).
             - name: grpc-internal
               containerPort: 50052
+            # mTLS, cluster-internal gRPC: only ember.wake.v1.Wake, which
+            # cln-swap calls to wake a stopped node it holds an HTLC for.
+            # Reachable only from cln-swap (networkpolicy.yaml).
+            - name: grpc-wake
+              containerPort: 50053
           env:
             # See dev/README.md for what each of these does.
             - name: ENVIRONMENT
@@ -145,3 +150,8 @@ spec:
     - name: grpc-internal
       port: 50052
       targetPort: 50052
+    # Wake gRPC for cln-swap (mTLS, one client CN; networkpolicy.yaml
+    # limits who can connect).
+    - name: grpc-wake
+      port: 50053
+      targetPort: 50053

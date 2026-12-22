@@ -26,4 +26,10 @@ pub mod ember {
             tonic::include_proto!("ember.explorer.v1");
         }
     }
+
+    pub mod wake {
+        pub mod v1 {
+            tonic::include_proto!("ember.wake.v1");
+        }
+    }
 }

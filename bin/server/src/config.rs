@@ -71,6 +71,11 @@ pub struct Config {
     /// Like `internal_addr`, exposed only through a ClusterIP Service and
     /// never the public LoadBalancer.
     pub internal_grpc_addr: String,
+    /// Cluster-internal gRPC listener with mTLS (ember's CA), serving only
+    /// `ember.wake.v1.Wake` (`wake_service.rs`) to the swap node. Exposed
+    /// only through the ClusterIP Service, reachable only from cln-swap
+    /// (networkpolicy.yaml).
+    pub internal_wake_addr: String,
     /// The swap-service node's cln-grpc address (host:port), where the
     /// explorer reads gossip and swap records from. `None` (unset) turns
     /// the explorer's network calls off.
@@ -130,6 +135,7 @@ impl Config {
             database_url: required("DATABASE_URL")?,
             internal_addr: or_default("INTERNAL_ADDR", "0.0.0.0:8080"),
             internal_grpc_addr: or_default("INTERNAL_GRPC_ADDR", "0.0.0.0:50052"),
+            internal_wake_addr: or_default("INTERNAL_WAKE_ADDR", "0.0.0.0:50053"),
             swap_node_grpc_addr: std::env::var("SWAP_NODE_GRPC_ADDR")
                 .ok()
                 .map(|v| v.trim().to_string())

@@ -47,6 +47,33 @@ pub fn device_node_id<T>(request: &Request<T>) -> Result<Uuid, Status> {
         .map_err(|_| Status::internal("device certificate CN carries an invalid node id"))
 }
 
+/// Fails unless the caller's mTLS client certificate has exactly the CN
+/// `expected` - for internal callers ember issued a fixed identity to, such
+/// as the swap node's `Wake` client (`domain::ca::SWAP_WAKER_CN`). The
+/// listener has already checked the chain against ember's CA.
+pub fn require_cn<T>(request: &Request<T>, expected: &str) -> Result<(), Status> {
+    let certs = request
+        .peer_certs()
+        .ok_or_else(|| Status::unauthenticated("no client certificate presented"))?;
+    let leaf = certs
+        .first()
+        .ok_or_else(|| Status::unauthenticated("empty client certificate chain"))?;
+    let (_, cert) = x509_parser::parse_x509_certificate(leaf)
+        .map_err(|e| Status::unauthenticated(format!("invalid client certificate: {e}")))?;
+    let cn = cert
+        .subject()
+        .iter_common_name()
+        .next()
+        .and_then(|cn| cn.as_str().ok());
+    if cn == Some(expected) {
+        Ok(())
+    } else {
+        Err(Status::permission_denied(
+            "this certificate may not call this service",
+        ))
+    }
+}
+
 /// The CN ember stamps on a node's device certificate.
 pub fn device_cn(node_id: Uuid) -> String {
     format!("{DEVICE_CN_PREFIX}{node_id}{DEVICE_CN_SUFFIX}")

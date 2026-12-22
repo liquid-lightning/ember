@@ -111,6 +111,15 @@ if [ -n "${ASSETSWAP_GRPC_PORT}" ]; then
     echo "assetswap-grpc-port=${ASSETSWAP_GRPC_PORT}" >> "${conf_file}"
 fi
 
+# The swap provider only: wakeup-plugin wakes a stopped user node through
+# ember-server when an HTLC arrives for it. It is autoloaded on every node and
+# disables itself where these are unset.
+if [ -n "${WAKEUP_URL:-}" ]; then
+    echo "wakeup-url=${WAKEUP_URL}" >> "${conf_file}"
+    echo "wakeup-cert-dir=${WAKEUP_CERT_DIR:-/certs}" >> "${conf_file}"
+    echo "wakeup-timeout=${WAKEUP_TIMEOUT:-60}" >> "${conf_file}"
+fi
+
 # A per-user (payer) node: trust this provider for cross-asset swaps.
 # Unset on cln-swap - it's the provider, not a payer, and never needs to
 # route a swap through another node itself.

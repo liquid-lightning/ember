@@ -29,6 +29,9 @@ pub struct NodeRecord {
     /// Last time a proxied CLN RPC touched this node (see
     /// `touch_activity`) — what the idle reaper scales down against.
     pub last_active_at: OffsetDateTime,
+    /// The node's Lightning node ID, from its own `getinfo` (migration
+    /// 0010). `None` until it has been recorded once the node ran.
+    pub ln_node_id: Option<Vec<u8>>,
 }
 
 /// One quotable pair every node's pricetiers-plugin serves (see migrations
@@ -188,6 +191,28 @@ impl Registry {
             .bind(auth_pubkey)
             .fetch_optional(&self.pool)
             .await
+    }
+
+    /// Looks a node up by its Lightning node ID — how `Wake/WakeNode` finds
+    /// the node an HTLC on the swap node is waiting for.
+    pub async fn get_by_ln_node_id(
+        &self,
+        ln_node_id: &[u8],
+    ) -> Result<Option<NodeRecord>, sqlx::Error> {
+        sqlx::query_as::<_, NodeRecord>("SELECT * FROM nodes WHERE ln_node_id = $1")
+            .bind(ln_node_id)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// Records the node's Lightning node ID, as its own `getinfo` reports it.
+    pub async fn set_ln_node_id(&self, id: Uuid, ln_node_id: &[u8]) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE nodes SET ln_node_id = $1, updated_at = now() WHERE id = $2")
+            .bind(ln_node_id)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn set_phase(&self, id: Uuid, phase: &str) -> Result<(), sqlx::Error> {
@@ -588,6 +613,16 @@ mod tests {
         registry.set_phase(id, "running").await.unwrap();
         let updated = registry.get(id).await.unwrap().unwrap();
         assert_eq!(updated.phase, "running");
+
+        assert!(updated.ln_node_id.is_none());
+        let ln_node_id = [0x02u8; 33];
+        registry.set_ln_node_id(id, &ln_node_id).await.unwrap();
+        let by_ln = registry
+            .get_by_ln_node_id(&ln_node_id)
+            .await
+            .unwrap()
+            .expect("must be found by ln_node_id");
+        assert_eq!(by_ln.id, id);
 
         registry.delete(id).await.unwrap();
         assert!(registry.get(id).await.unwrap().is_none());

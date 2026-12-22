@@ -144,6 +144,7 @@ render "$REPO_ROOT/infra/k8s/ember/deployment.yaml" | kubectl apply -f - >/dev/n
 kubectl set image -n "$NS" deployment/ember-server ember-server="$SERVER_IMAGE" >/dev/null
 kubectl set env -n "$NS" deployment/ember-server \
     CLN_IMAGE="$CLN_IMAGE" \
+    IDLE_REAP_INTERVAL_SECS=5 \
     "SUPPORTED_ASSETS=lbtc:L-BTC:Liquid Bitcoin,$ASSET:TKNB:Test Asset B" >/dev/null
 
 # --- cln-swap (the swap provider) ----------------------------------------------
@@ -181,6 +182,13 @@ SWAP_ID="$(kubectl exec -n "$NS" cln-swap-0 -- lightning-cli --network=liquid-re
     --node-id "$SWAP_ID" --addr "cln-swap.$NS.svc.cluster.local:19735"
 "$EMBER_CLI" set-price-pair --database-url "$DATABASE_URL" \
     --from-asset lbtc --to-asset "$ASSET" --rate-ppm 1000000
+# cln-swap's certificates from ember's CA, including the client cert its
+# wakeup-plugin calls ember-server's Wake service with; restart it so the
+# init container installs them and the plugin loads them.
+"$EMBER_CLI" gen-swap-certs --database-url "$DATABASE_URL" --namespace "$NS" |
+    kubectl apply -f - >/dev/null
+kubectl rollout restart -n "$NS" statefulset/cln-swap >/dev/null
+kubectl rollout status -n "$NS" statefulset/cln-swap --timeout=300s
 
 cat >"$STATE/env" <<EOF
 EMBER_E2E_NAMESPACE=$NS

@@ -10,6 +10,10 @@ pub enum CertError {
     Rcgen(#[from] rcgen::Error),
 }
 
+/// CN of the swap node's client certificate for `ember.wake.v1.Wake`
+/// (`CertificateAuthority::issue_swap_waker_cert`).
+pub const SWAP_WAKER_CN: &str = "ember-swap-waker";
+
 /// A server certificate signed by an ember-managed `CertificateAuthority`,
 /// ready to drop into the per-node k8s Secret alongside the CA's own
 /// `ca.pem`.
@@ -162,6 +166,18 @@ impl CertificateAuthority {
             cert_pem: cert.pem(),
             key_pem: String::new(),
         })
+    }
+
+    /// Issues the client certificate the swap-service node's
+    /// wakeup-plugin presents to ember-server's internal mTLS listener
+    /// to call `ember.wake.v1.Wake` (see `ember-cli gen-swap-certs`). Its
+    /// CN is the whole authorization: the Wake service accepts no other.
+    pub fn issue_swap_waker_cert(&self) -> Result<IssuedCert, CertError> {
+        self.issue_leaf_cert(
+            Vec::default(),
+            SWAP_WAKER_CN,
+            &[ExtendedKeyUsagePurpose::ClientAuth],
+        )
     }
 
     /// Issues the one static "app" identity `ember-client` bakes into its
