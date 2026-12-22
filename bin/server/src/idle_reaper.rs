@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 
 use crate::channel_cache::ChannelCache;
 use crate::config::Config;
+use crate::node_sync;
 
 /// Scales any `running` node's StatefulSet to 0 replicas once it's gone
 /// longer than the configured idle timeout (`Registry::idle_timeout`, a
@@ -13,7 +14,8 @@ use crate::config::Config;
 /// value) with no proxied CLN RPC (see `node_proxy::NodeProxy::client_for`,
 /// the only thing that calls `Registry::touch_activity`). PVC/Secret/Service
 /// all survive; the next proxied RPC for that node wakes it back up via
-/// `node_proxy::NodeProxy::wake`.
+/// `node_proxy::NodeProxy::wake`. Nodes in the middle of a catch-up sync
+/// (`node_sync.rs`) are left alone until it ends.
 pub async fn run(
     registry: Registry,
     k8s: NodeScheduler,
@@ -46,6 +48,14 @@ async fn reap_once(
             idle_timeout_s = idle_timeout.as_secs(),
             "scaling down idle node"
         );
+        // The next catch-up sync is counted from here if the node is at the
+        // tip. One stopped before it got there stays due.
+        if matches!(node_sync::getinfo(channels, &node).await, Ok(info) if node_sync::is_synced(&info))
+        {
+            if let Err(e) = registry.mark_synced(node.id).await {
+                tracing::warn!(node_id = %node.id, error = %e, "recording node as synced");
+            }
+        }
         if let Err(e) = k8s.scale(&node.id.to_string(), &node.namespace, 0).await {
             tracing::warn!(node_id = %node.id, error = %e, "failed to scale down idle node");
             continue;

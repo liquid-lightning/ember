@@ -92,6 +92,19 @@ pub enum FaucetReservation {
     TooSoon { next_claim_at: i64 },
 }
 
+/// Which stopped nodes are due for a catch-up sync (`claim_due_syncs`).
+#[derive(Debug, Clone, Copy)]
+pub struct SyncDue {
+    /// Nodes last synced before this are due: the latest scheduled sync.
+    pub synced_before: OffsetDateTime,
+    /// A node not used since this is due by `inactive_synced_before`
+    /// instead.
+    pub inactive_since: OffsetDateTime,
+    pub inactive_synced_before: OffsetDateTime,
+    /// Leave out nodes whose last attempt is more recent than this.
+    pub attempted_before: OffsetDateTime,
+}
+
 pub struct NewNode<'a> {
     pub id: Uuid,
     pub user_id: &'a str,
@@ -159,7 +172,7 @@ impl Registry {
             r#"
             INSERT INTO nodes (id, user_id, namespace, phase, grpc_addr, cert_secret_ref, auth_pubkey, last_active_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-            RETURNING id, user_id, namespace, phase, grpc_addr, cert_secret_ref, auth_pubkey, created_at, updated_at, last_active_at
+            RETURNING *
             "#,
         )
         .bind(node.id)
@@ -245,17 +258,106 @@ impl Registry {
     }
 
     /// Registry-recorded `running` nodes whose last activity predates
-    /// `cutoff` — what the idle reaper scales to 0.
+    /// `cutoff` — what the idle reaper scales to 0. Leaves out nodes in the
+    /// middle of a catch-up sync.
     pub async fn list_running_idle_since(
         &self,
         cutoff: OffsetDateTime,
     ) -> Result<Vec<NodeRecord>, sqlx::Error> {
         sqlx::query_as::<_, NodeRecord>(
-            "SELECT * FROM nodes WHERE phase = 'running' AND last_active_at < $1",
+            "SELECT * FROM nodes WHERE phase = 'running' AND last_active_at < $1
+             AND (sync_until IS NULL OR sync_until < now())",
         )
         .bind(cutoff)
         .fetch_all(&self.pool)
         .await
+    }
+
+    /// Picks the `limit` stopped nodes most overdue for a catch-up sync and
+    /// leases them to the caller for `lease`. Two ember-server replicas
+    /// never get the same node.
+    pub async fn claim_due_syncs(
+        &self,
+        due: &SyncDue,
+        limit: i64,
+        lease: std::time::Duration,
+    ) -> Result<Vec<NodeRecord>, sqlx::Error> {
+        sqlx::query_as::<_, NodeRecord>(
+            "WITH due AS MATERIALIZED (
+                 SELECT id FROM nodes
+                 WHERE phase = 'stopped'
+                   AND last_synced_at < CASE WHEN last_active_at < $2 THEN $3 ELSE $1 END
+                   AND (sync_attempted_at IS NULL OR sync_attempted_at < $4)
+                   AND (sync_until IS NULL OR sync_until < now())
+                 ORDER BY last_synced_at
+                 LIMIT $5
+                 FOR UPDATE SKIP LOCKED
+             )
+             UPDATE nodes
+             SET sync_attempted_at = now(), sync_until = now() + make_interval(secs => $6)
+             FROM due WHERE nodes.id = due.id
+             RETURNING nodes.*",
+        )
+        .bind(due.synced_before)
+        .bind(due.inactive_since)
+        .bind(due.inactive_synced_before)
+        .bind(due.attempted_before)
+        .bind(limit)
+        .bind(lease.as_secs_f64())
+        .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Records the node as stopped, unless it was used after
+    /// `last_active_at`. Returns whether it did.
+    pub async fn set_stopped_if_unused(
+        &self,
+        id: Uuid,
+        last_active_at: OffsetDateTime,
+    ) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query(
+            "UPDATE nodes SET phase = 'stopped', updated_at = now()
+             WHERE id = $1 AND last_active_at = $2",
+        )
+        .bind(id)
+        .bind(last_active_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    /// Renews the lease `claim_due_syncs` gave, while the sync goes on.
+    pub async fn extend_sync(
+        &self,
+        id: Uuid,
+        lease: std::time::Duration,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE nodes SET sync_until = now() + make_interval(secs => $2) WHERE id = $1",
+        )
+        .bind(id)
+        .bind(lease.as_secs_f64())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Records that the node is at the chain tip now, ending any lease.
+    pub async fn mark_synced(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE nodes SET last_synced_at = now(), sync_until = NULL WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Ends the lease of a sync that didn't finish.
+    pub async fn release_sync(&self, id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE nodes SET sync_until = NULL WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Idle-shutdown threshold, read fresh by the idle reaper every tick so
@@ -727,6 +829,147 @@ mod tests {
 
         registry.delete(stale_id).await.unwrap();
         registry.delete(fresh_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stopped_nodes_are_claimed_for_sync_when_due() {
+        let Some(database_url) = test_database_url() else {
+            eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
+            return;
+        };
+        let registry = Registry::connect(&database_url).await.unwrap();
+        registry.migrate().await.unwrap();
+
+        let hours = |h: u64| std::time::Duration::from_secs(h * 3600);
+        // As if the last sync was scheduled 1h ago, and the last one that
+        // unused nodes take part in 13h ago.
+        let now = OffsetDateTime::now_utc();
+        let due_now = SyncDue {
+            synced_before: now - hours(1),
+            inactive_since: now - hours(14 * 24),
+            inactive_synced_before: now - hours(13),
+            attempted_before: now - hours(1),
+        };
+        // (phase, hours since last sync, days since last use, due)
+        let cases = [
+            ("stopped", 2, 1, true),
+            ("stopped", 0, 1, false),
+            ("stopped", 14, 15, true),
+            ("stopped", 2, 15, false),
+            ("running", 48, 1, false),
+        ];
+        let mut nodes = Vec::new();
+        for (i, (phase, synced_h, used_d, due)) in cases.into_iter().enumerate() {
+            let id = Uuid::new_v4();
+            registry
+                .insert(NewNode {
+                    id,
+                    user_id: "user-sync",
+                    namespace: "ember-nodes",
+                    phase,
+                    grpc_addr: "cln-sync.ember-nodes.svc.cluster.local:19736",
+                    cert_secret_ref: "cln-sync-certs",
+                    auth_pubkey: &[0x10 + i as u8; 33],
+                })
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE nodes SET last_synced_at = now() - make_interval(hours => $2),
+                 last_active_at = now() - make_interval(days => $3) WHERE id = $1",
+            )
+            .bind(id)
+            .bind(synced_h)
+            .bind(used_d)
+            .execute(&registry.pool)
+            .await
+            .unwrap();
+            nodes.push((id, due));
+        }
+
+        // Each due node is handed out exactly once, `limit` at a time.
+        let mut claimed = Vec::new();
+        loop {
+            let batch = registry
+                .claim_due_syncs(&due_now, 1, hours(1))
+                .await
+                .unwrap();
+            assert!(batch.len() <= 1);
+            if batch.is_empty() {
+                break;
+            }
+            claimed.extend(batch.into_iter().map(|n| n.id));
+        }
+        for (id, due) in &nodes {
+            let times = claimed.iter().filter(|c| *c == id).count();
+            assert_eq!(times, usize::from(*due), "{id}");
+        }
+
+        // The reaper leaves a syncing node alone until the lease ends.
+        let id = nodes[0].0;
+        registry.set_phase(id, "running").await.unwrap();
+        let idle = |list: Vec<NodeRecord>| list.iter().any(|n| n.id == id);
+        let cutoff = OffsetDateTime::now_utc() - hours(1);
+        assert!(!idle(
+            registry.list_running_idle_since(cutoff).await.unwrap()
+        ));
+        registry.extend_sync(id, hours(1)).await.unwrap();
+        assert!(!idle(
+            registry.list_running_idle_since(cutoff).await.unwrap()
+        ));
+        registry.release_sync(id).await.unwrap();
+        assert!(idle(
+            registry.list_running_idle_since(cutoff).await.unwrap()
+        ));
+
+        // A failed attempt is retried only after `retry_after`...
+        registry.set_phase(id, "stopped").await.unwrap();
+        assert!(registry
+            .claim_due_syncs(&due_now, 5, hours(1))
+            .await
+            .unwrap()
+            .is_empty());
+        sqlx::query(
+            "UPDATE nodes SET sync_attempted_at = now() - interval '2 hours' WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&registry.pool)
+        .await
+        .unwrap();
+        let again = registry
+            .claim_due_syncs(&due_now, 5, hours(1))
+            .await
+            .unwrap();
+        assert_eq!(again.iter().map(|n| n.id).collect::<Vec<_>>(), [id]);
+
+        // ...and a finished one not before the next interval.
+        registry.mark_synced(id).await.unwrap();
+        sqlx::query("UPDATE nodes SET sync_attempted_at = NULL WHERE id = $1")
+            .bind(id)
+            .execute(&registry.pool)
+            .await
+            .unwrap();
+        assert!(registry
+            .claim_due_syncs(&due_now, 5, hours(1))
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Stopped after its sync only if nobody used it since.
+        registry.set_phase(id, "running").await.unwrap();
+        let before = registry.get(id).await.unwrap().unwrap().last_active_at;
+        registry.touch_activity(id).await.unwrap();
+        assert!(!registry.set_stopped_if_unused(id, before).await.unwrap());
+        let node = registry.get(id).await.unwrap().unwrap();
+        assert_eq!(node.phase, "running");
+        assert!(registry
+            .set_stopped_if_unused(id, node.last_active_at)
+            .await
+            .unwrap());
+        assert_eq!(registry.get(id).await.unwrap().unwrap().phase, "stopped");
+
+        for (id, _) in nodes {
+            registry.delete(id).await.unwrap();
+        }
     }
 
     #[tokio::test]
