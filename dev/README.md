@@ -132,7 +132,7 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `SYNC_TIMES_UTC` | no | `00:00,12:00` | Times of day (UTC) when stopped nodes are started to catch up with the chain, then stopped again unless in use. |
 | `SYNC_INACTIVE_TIMES_UTC` | no | `00:00` | The same, for nodes unused for `SYNC_INACTIVE_AFTER_SECS`. |
 | `SYNC_INACTIVE_AFTER_SECS` | no | `1209600` (14 days) | See above. |
-| `SYNC_BATCH_SIZE` | no | `5` | How many nodes are synced at once; the next batch starts when the whole previous one is done. `0` turns scheduled syncs off. |
+| `SYNC_BATCH_SIZE` | no | `5` | How many nodes are synced at once; as soon as one is done, the next one starts. `0` turns scheduled syncs off. |
 | `SUPPORTED_ASSETS` | no | (none) | Comma-separated `id:symbol:name[:precision]` entries `ListAssets` offers (`precision` = decimal places, default 8). The swap service's own node_id/addr (connect-by-default) is a live DB setting now, not an env var - see `ember-cli set-swap-service` in "Testing cross-asset payments locally" above. |
 | `FAUCET_ELEMENTS_RPCCONNECT`, `FAUCET_ELEMENTS_RPCPORT`, `FAUCET_ELEMENTS_RPCUSER`, `FAUCET_ELEMENTS_RPCPASSWORD` | no | (none) | elementsd RPC for the testnet asset faucet; all four needed, else issued-asset faucets can't pay out. Faucets themselves are DB-managed: `ember-cli set-faucet`/`delete-faucet`/`list-faucets`, cooldown exemptions via `add-faucet-exempt`/`remove-faucet-exempt`/`list-faucet-exempt`. |
 | `FAUCET_ELEMENTS_WALLET` | no | `faucet` | elementsd wallet the asset faucet pays from. |

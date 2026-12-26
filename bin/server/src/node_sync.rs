@@ -1,8 +1,9 @@
 // Scheduled catch-up syncs. A stopped node falls one block a minute behind
 // (Liquid), and has to replay all of them when it next starts. So at fixed
 // times of day (UTC) every stopped node is started, left to reach the chain
-// tip, and stopped again unless someone began using it. Nodes go in batches:
-// the next one starts only once the whole previous one is done.
+// tip, and stopped again unless someone began using it. A fixed number are
+// synced at once: as soon as one is done, the next due node takes its slot.
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -72,6 +73,39 @@ pub async fn getinfo(
     .unwrap_or_else(|_| Err(Status::deadline_exceeded("getinfo timed out")))
 }
 
+/// Runs `job` on whatever `claim` hands out, at most `slots` at once, forever.
+/// `claim` gets the number of free slots; it's asked again whenever a job
+/// ends, and every `tick` in case more work came up meanwhile.
+async fn fill_slots<T, C, J>(
+    slots: u32,
+    tick: Duration,
+    claim: impl Fn(u32) -> C,
+    job: impl Fn(T) -> J,
+) where
+    C: Future<Output = Vec<T>>,
+    J: Future<Output = ()> + Send + 'static,
+{
+    let mut ticker = tokio::time::interval(tick);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut running = JoinSet::new();
+    loop {
+        let free = slots.saturating_sub(running.len() as u32);
+        if free > 0 {
+            for item in claim(free).await {
+                running.spawn(job(item));
+            }
+        }
+        tokio::select! {
+            _ = ticker.tick() => {}
+            Some(result) = running.join_next() => {
+                if let Err(e) = result {
+                    tracing::error!(error = %e, "node sync task failed");
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct NodeSync {
     pub registry: Registry,
@@ -85,23 +119,26 @@ impl NodeSync {
             tracing::warn!("SYNC_BATCH_SIZE is 0 - stopped nodes are not synced on a schedule");
             return;
         }
-        let mut ticker = tokio::time::interval(TICK);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            ticker.tick().await;
-            while self.sync_batch(&config).await {}
-        }
+        fill_slots(
+            config.sync_batch_size,
+            TICK,
+            |free| self.claim_due(&config, free),
+            |node| {
+                let this = self.clone();
+                async move { this.sync(node).await }
+            },
+        )
+        .await;
     }
 
-    /// Syncs up to `sync_batch_size` due nodes and waits for all of them.
-    /// Returns whether there were any.
-    async fn sync_batch(&self, config: &Config) -> bool {
+    /// Claims up to `limit` nodes that are due for a sync.
+    async fn claim_due(&self, config: &Config, limit: u32) -> Vec<NodeRecord> {
         let now = OffsetDateTime::now_utc();
         let (Some(synced_before), Some(inactive_synced_before)) = (
             latest(&config.sync_times, now),
             latest(&config.sync_inactive_times, now),
         ) else {
-            return false;
+            return Vec::new();
         };
         let due = SyncDue {
             synced_before,
@@ -109,32 +146,13 @@ impl NodeSync {
             inactive_synced_before,
             attempted_before: now - RETRY_AFTER,
         };
-        let nodes = match self
-            .registry
-            .claim_due_syncs(&due, i64::from(config.sync_batch_size), LEASE)
+        self.registry
+            .claim_due_syncs(&due, i64::from(limit), LEASE)
             .await
-        {
-            Ok(nodes) => nodes,
-            Err(e) => {
+            .unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "node sync: failed to query due nodes");
-                return false;
-            }
-        };
-        if nodes.is_empty() {
-            return false;
-        }
-        tracing::info!(nodes = nodes.len(), "node sync: starting batch");
-        let mut batch = JoinSet::new();
-        for node in nodes {
-            let this = self.clone();
-            batch.spawn(async move { this.sync(node).await });
-        }
-        while let Some(result) = batch.join_next().await {
-            if let Err(e) = result {
-                tracing::error!(error = %e, "node sync task failed");
-            }
-        }
-        true
+                Vec::new()
+            })
     }
 
     async fn sync(&self, node: NodeRecord) {
@@ -227,6 +245,95 @@ mod tests {
             warning_bitcoind_sync: Some("Not up-to-date".into()),
             ..info
         }));
+    }
+
+    #[tokio::test]
+    async fn a_finished_job_frees_its_slot_for_the_next_one() {
+        use std::collections::VecDeque;
+        use std::sync::Mutex;
+        use tokio::sync::{mpsc, oneshot};
+
+        // Each job reports its number once started, then runs until told to
+        // finish (or panic, if its sender is dropped).
+        let (mut finish, jobs): (Vec<_>, VecDeque<_>) = (0..4)
+            .map(|n| {
+                let (tx, rx) = oneshot::channel::<()>();
+                (Some(tx), (n, rx))
+            })
+            .unzip();
+        let jobs = Arc::new(Mutex::new(jobs));
+        let (started_tx, mut started) = mpsc::unbounded_channel();
+        // A tick far longer than the test: only a job ending can refill.
+        let pool = tokio::spawn(fill_slots(
+            2,
+            Duration::from_secs(3600),
+            move |free| {
+                let mut jobs = jobs.lock().unwrap();
+                let n = jobs.len().min(free as usize);
+                std::future::ready(jobs.drain(..n).collect())
+            },
+            move |(n, rx): (i32, oneshot::Receiver<()>)| {
+                let started = started_tx.clone();
+                async move {
+                    started.send(n).unwrap();
+                    rx.await.unwrap();
+                }
+            },
+        ));
+        let mut next = async || {
+            tokio::time::timeout(Duration::from_secs(5), started.recv())
+                .await
+                .expect("no job started")
+                .unwrap()
+        };
+
+        let mut first = [next().await, next().await];
+        first.sort();
+        assert_eq!(first, [0, 1]);
+        // Job 0 never finishes, and holds up nobody.
+        finish[1].take().unwrap().send(()).unwrap();
+        assert_eq!(next().await, 2);
+        // A job that panics gives its slot back too.
+        drop(finish[2].take());
+        assert_eq!(next().await, 3);
+        assert!(!finish[0].as_ref().unwrap().is_closed());
+        pool.abort();
+    }
+
+    #[tokio::test]
+    async fn never_runs_more_jobs_than_slots() {
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+
+        let (left, now, most) = (AtomicU32::new(20), AtomicU32::new(0), AtomicU32::new(0));
+        let counts = Arc::new((left, now, most));
+        let (claims, jobs) = (counts.clone(), counts.clone());
+        let pool = tokio::spawn(fill_slots(
+            3,
+            Duration::from_millis(1),
+            move |free| {
+                let n = claims.0.load(SeqCst).min(free);
+                claims.0.fetch_sub(n, SeqCst);
+                std::future::ready(vec![(); n as usize])
+            },
+            move |()| {
+                let counts = jobs.clone();
+                async move {
+                    let now = counts.1.fetch_add(1, SeqCst) + 1;
+                    counts.2.fetch_max(now, SeqCst);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    counts.1.fetch_sub(1, SeqCst);
+                }
+            },
+        ));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while counts.0.load(SeqCst) > 0 || counts.1.load(SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("jobs left over");
+        assert_eq!(counts.2.load(SeqCst), 3);
+        pool.abort();
     }
 
     #[test]

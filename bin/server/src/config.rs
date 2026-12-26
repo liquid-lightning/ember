@@ -111,8 +111,8 @@ pub struct Config {
     /// The same, for nodes not used for `sync_inactive_after`.
     pub sync_inactive_times: Vec<time::Time>,
     pub sync_inactive_after: std::time::Duration,
-    /// How many nodes are synced at once, one batch after another; 0 turns
-    /// scheduled syncs off.
+    /// How many nodes are synced at once; when one is done the next takes
+    /// its place. 0 turns scheduled syncs off.
     pub sync_batch_size: u32,
 }
 
