@@ -4,7 +4,8 @@
 # call Getinfo through the proxy, delete it, and confirm cleanup.
 #
 # Point this at a throwaway cluster, not a shared one - it creates and
-# deletes a real namespace. The cluster must already be able to pull
+# deletes a real namespace (and refuses if it exists, or if the cluster isn't
+# a local one). The cluster must already be able to pull
 # $EMBER_IMAGE (build it from infra/images/cln and push it somewhere
 # reachable first; see README.md's note on local-registry access for
 # kind-based clusters).
@@ -31,6 +32,28 @@ cd "$REPO_ROOT"
 PG_CONTAINER="ember-it-postgres"
 ELEMENTSD_CONTAINER="ember-it-elementsd"
 SERVER_PID=""
+
+# --- safety ------------------------------------------------------------------
+# cleanup deletes the whole namespace, whatever is in it: by default the one a
+# real deployment keeps its users' nodes in. So only on a local cluster, unless
+# told otherwise (as tests/e2e/infra/up.sh), and never one that already exists.
+CTX="$(kubectl config current-context)"
+case "$CTX" in
+    docker-desktop | rancher-desktop | minikube | orbstack | kind-* | k3d-*) ;;
+    *)
+        if [ "${EMBER_IT_ALLOW_CONTEXT:-}" != "$CTX" ]; then
+            echo "refusing to run against kube context '$CTX' (not a known local cluster)." >&2
+            echo "set EMBER_IT_ALLOW_CONTEXT=$CTX to override." >&2
+            exit 1
+        fi
+        ;;
+esac
+NAMESPACES="$(kubectl get namespaces -o name)"
+if grep -qx "namespace/$EMBER_NAMESPACE" <<<"$NAMESPACES"; then
+    echo "namespace $EMBER_NAMESPACE already exists, and this deletes it: refusing to run." >&2
+    echo "delete it first, or set EMBER_NAMESPACE to one that doesn't exist." >&2
+    exit 1
+fi
 
 cleanup() {
     echo "--- cleaning up ---"
