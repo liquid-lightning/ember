@@ -359,14 +359,16 @@ impl Scheduler for SchedulerService {
                     tracing::warn!(node_id = %id, error = %e, "failed to scale node up");
                     Status::unavailable(format!("waking node: {e}"))
                 })?;
-            // Counts as activity: otherwise the node's last_activity is
-            // still from before it was reaped, and the next reaper tick
-            // would scale it straight back down once it's Running.
-            let _ = self.registry.touch_activity(id).await;
             scheduler::NodePhase::Provisioning
         } else {
             live_phase
         };
+        // Its user is waiting for it to start, which counts as activity:
+        // the idle reaper must not stop it under them, however long it
+        // takes, nor right after it's up.
+        if live_phase == scheduler::NodePhase::Provisioning {
+            let _ = self.registry.touch_activity(id).await;
+        }
         let phase = proto_phase(live_phase);
 
         let phase_str = db_phase(phase);
