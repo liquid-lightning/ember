@@ -118,10 +118,8 @@ CHAIN="$(elements getblockchaininfo | json 'd["chain"]')"
 # --- chain: faucet wallet + test asset ---------------------------------------
 # liquid-regtest has no mining subsidy - the only coins are -initialfreecoins,
 # minted at genesis into an anyone-can-spend output (same as dev/fund-swap.sh).
-# "faucet" funds the chain and cln-swap's asset channels
-# (ASSETCHAN_ELEMENTS_WALLET=faucet). Every user node gets its own wallet,
-# cln-<node-id>, as its on-chain asset wallet (entrypoint.sh creates it), so
-# wallet RPCs here always name -rpcwallet=faucet explicitly.
+# "faucet" funds the chain, and cln-swap's own wallet: the test moves what its
+# asset channels need with `assetchan-migrate` (ASSETCHAN_ELEMENTS_WALLET=faucet).
 log "faucet wallet"
 elements createwallet faucet >/dev/null
 read -r G_TXID G_VOUT G_VALUE G_ASSET <<<"$(elements getblock "$(elements getblockhash 0)" 2 | python3 -c '

@@ -362,8 +362,8 @@ impl Assets for AssetsService {
         };
 
         let payout = async {
-            // To the caller's own node: its asset wallet for an issued
-            // asset, CLN's wallet for L-BTC.
+            // To the caller's own node: its CLN wallet, at an address for
+            // assets or for L-BTC.
             if asset == "lbtc" {
                 let address = NodeClient::new(channel.clone())
                     .new_addr(proto::cln::NewaddrRequest { addresstype: None })

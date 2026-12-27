@@ -145,6 +145,7 @@ fn assetchan_and_pricetiers_env_vars_omitted_when_not_configured() {
     let spec = test_spec();
     assert_eq!(env_value(&spec, "ASSETCHAN_ASSETS"), None);
     assert_eq!(env_value(&spec, "ASSETCHAN_ELEMENTS_WALLET"), None);
+    assert_eq!(env_value(&spec, "ASSETCHAN_MIGRATE_WALLET"), None);
     assert_eq!(env_value(&spec, "PRICETIERS_EMBER_URL"), None);
 }
 
@@ -200,12 +201,16 @@ fn volume_claim_template_requests_the_configured_storage_size() {
 }
 
 #[test]
-fn assetchan_gets_the_nodes_own_elements_wallet() {
+fn assetchan_moves_assets_out_of_the_nodes_own_elements_wallet() {
     let mut spec = test_spec();
     spec.assetchan_assets = vec!["aa".repeat(32)];
     assert_eq!(
         env_value(&spec, "ASSETCHAN_ELEMENTS_WALLET"),
         Some(format!("cln-{}", spec.node_id))
+    );
+    assert_eq!(
+        env_value(&spec, "ASSETCHAN_MIGRATE_WALLET"),
+        Some("1".to_string())
     );
 }
 

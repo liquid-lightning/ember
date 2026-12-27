@@ -105,7 +105,7 @@ tag. This builds CLN from source from a pinned fork commit (see the Dockerfile's
 header comment) and takes several minutes, not seconds:
 
 ```bash
-docker build -t ember/cln:liquid-evm-swap-5c8a825-defbee7 infra/images/cln
+docker build -t ember/cln:liquid-evm-swap-94ca7a3-defbee7 infra/images/cln
 ```
 
 Tag it to match ember-server's `CLN_IMAGE` and the swap node's image. It names the two commits pinned in `infra/images/cln/Dockerfile`:

@@ -77,7 +77,14 @@ dev/fund-swap.sh 10   # sends 10 L-BTC to cln-swap; see the script's own
    ```bash
    docker compose -f dev/docker-compose.yml exec elementsd \
      elements-cli -rpcuser=ember -rpcpassword=embertest -rpcport=7041 issueasset 1000 0
-   # note the returned "asset" id, then from cln-swap:
+   # note the returned "asset" id. cln-swap pays for the channel from its own
+   # wallet: send some there, and mine a block (fund-swap.sh does, for one):
+   docker compose -f dev/docker-compose.yml exec cln-swap lightning-cli newaddr bech32
+   docker compose -f dev/docker-compose.yml exec elementsd \
+     elements-cli -rpcuser=ember -rpcpassword=embertest -rpcport=7041 -named \
+     sendtoaddress address=<that address> amount=0.0001 assetlabel=<asset-id>
+   dev/fund-swap.sh 1
+   # then from cln-swap:
    docker compose -f dev/docker-compose.yml exec cln-swap \
      lightning-cli assetchan-open <cln's-node-id> 1000 <asset-id>
    ```
@@ -122,7 +129,7 @@ requires a Desktop restart that'd interrupt every other container on the machine
 | `DISABLE_MTLS` | no | `false` | Development only: skip mTLS to node pods. Startup fails if set with `ENVIRONMENT=production`. |
 | `DATABASE_URL` | yes | - | Postgres connection string for the node registry. |
 | `K8S_NAMESPACE` | no | `ember-nodes` | Kubernetes namespace ember-server manages nodes in. |
-| `CLN_IMAGE` | no | `ember/cln:liquid-evm-swap-5c8a825-defbee7` | Image tag used for each node's StatefulSet. |
+| `CLN_IMAGE` | no | `ember/cln:liquid-evm-swap-94ca7a3-defbee7` | Image tag used for each node's StatefulSet. |
 | `BITCOIND_SECRET_NAME` | no | `bitcoind-credentials` | Name of the k8s Secret holding the chain backend's RPC credentials (named "bitcoind" for historical reasons; points at elementsd now). |
 | `LIGHTNING_NETWORK` | no | `liquid-regtest` | Network CLN nodes are configured for. |
 | `NODE_STORAGE_SIZE` | no | `1Gi` | PVC size requested for each node's StatefulSet. |
@@ -169,7 +176,7 @@ K8S_NAMESPACE=ember-nodes
 
 # Image tag the scheduler uses when creating each node's StatefulSet. Built from
 # a pinned commit of a CLN fork that adds Liquid support - see infra/images/cln/Dockerfile.
-CLN_IMAGE=ember/cln:liquid-evm-swap-5c8a825-defbee7
+CLN_IMAGE=ember/cln:liquid-evm-swap-94ca7a3-defbee7
 
 # Name of the k8s Secret holding the chain backend's RPC credentials, mounted into
 # every node pod. Named "bitcoind" for historical reasons - CLN's own bcli plugin

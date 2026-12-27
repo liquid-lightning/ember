@@ -36,7 +36,7 @@
 # full clone+submodules+build of lightningd from this exact
 # pinned commit).
 
-ARG LIGHTNING_FORK_COMMIT=5c8a82500d801fa19514595e62e1d5eb6bf80c9c
+ARG LIGHTNING_FORK_COMMIT=94ca7a3628a3ec8fa1621aecde7d77b9a2af0562
 ARG ELEMENTS_VERSION=23.3.4
 # liquid-lightning/cln-plugins: assetswap-plugin, pricetiers-plugin and
 # wakeup-plugin. Must be a commit on a pushed branch: the build clones it.
@@ -109,6 +109,10 @@ RUN git clone https://github.com/MarkCherepovskyi/lightning.git . && \
 
 RUN ./configure --prefix=/tmp/lightning_install --enable-static --disable-compat --disable-valgrind
 RUN uv run make install-program -j$(nproc)
+# Takes a node's database back to what an older image can open. `make
+# install-program` leaves it out.
+RUN uv run make tools/lightning-downgrade -j$(nproc) && \
+    install -m 755 tools/lightning-downgrade /tmp/lightning_install/bin/
 
 # assetswap-plugin and pricetiers-plugin come from liquid-lightning/cln-plugins
 # (swap-plugin/, pricetier-plugin/), not from this fork's plugins/ copies. Each

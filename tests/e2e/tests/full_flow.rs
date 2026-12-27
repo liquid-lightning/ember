@@ -65,7 +65,22 @@ async fn full_flow_with_asset_payments_and_swaps() -> Result<()> {
     bob.fund_channel(&carol, 1_000_000, 500_000_000).await?;
     dave.connect(&alice, &env).await?;
     dave.fund_channel(&alice.pubkey, 1_000_000, 0).await?;
-    // The swap provider funds asset channels from elementsd's wallet.
+    // The swap provider funds asset channels from its CLN wallet, and gets the
+    // coins for it (L-BTC for the fees, too) from elementsd's "faucet" wallet.
+    for (what, amount) in [(asset.as_str(), "2000000"), ("lbtc", "100000")] {
+        env.swap_cli(&["assetchan-migrate", what, amount]).await?;
+    }
+    env.mine(1).await?;
+    eventually(
+        "the swap provider's asset and L-BTC to confirm",
+        Duration::from_secs(90),
+        || async {
+            let funds = env.swap_cli(&["assetchan-funds", "false"]).await?;
+            let held = |name: &str| funds["elements"][name].as_u64().unwrap_or(0);
+            Ok((held(&asset) >= 2_000_000 && held("bitcoin") >= 100_000).then_some(()))
+        },
+    )
+    .await?;
     for u in [&alice, &bob] {
         env.swap_cli(&["assetchan-open", &u.pubkey_hex(), "1000000", &asset])
             .await?;

@@ -27,8 +27,9 @@ pub const LIGHTNING_DATA_DIR: &str = "/root/.lightning";
 pub const DATA_VOLUME_NAME: &str = "data";
 const CERTS_MOUNT_PATH: &str = "/certs";
 
-/// The node's own elementsd wallet (`ASSETCHAN_ELEMENTS_WALLET`): same
-/// name as its Kubernetes resources, so it's obvious which node owns it.
+/// The elementsd wallet that held a node's assets before its own CLN wallet
+/// did (`ASSETCHAN_ELEMENTS_WALLET`): same name as its Kubernetes resources.
+/// New nodes have none.
 pub fn elements_wallet_name(node_id: &str) -> String {
     resource_name(node_id)
 }
@@ -231,12 +232,17 @@ pub fn build_stateful_set(spec: &NodeDeploymentSpec) -> StatefulSet {
             value: Some(spec.assetchan_assets.join(",")),
             ..Default::default()
         });
-        // The node's own elementsd wallet - its on-chain asset wallet
-        // (entrypoint.sh creates/loads it). Without this, assetchan.py
-        // would use elementsd's default wallet, shared by every node.
+        // Where a node from before kept its assets, and that all of it is
+        // to move to its CLN wallet. This wallet is the node's alone, so it
+        // may (entrypoint.sh). Does nothing on a node that never had one.
         container_env.push(EnvVar {
             name: "ASSETCHAN_ELEMENTS_WALLET".to_string(),
             value: Some(elements_wallet_name(&spec.node_id)),
+            ..Default::default()
+        });
+        container_env.push(EnvVar {
+            name: "ASSETCHAN_MIGRATE_WALLET".to_string(),
+            value: Some("1".to_string()),
             ..Default::default()
         });
     }
