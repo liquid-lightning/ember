@@ -14,6 +14,7 @@ set -euo pipefail
 : "${PRICETIERS_PAIRS:=}"
 : "${ASSETCHAN_ASSETS:=}"
 : "${ASSETCHAN_ELEMENTS_WALLET:=}"
+: "${ASSETCHAN_MIGRATE_WALLET:=0}"
 : "${CLN_ALIAS:=}"
 : "${CLN_DUAL_FUND:=1}"
 : "${CLN_WATCHTIME_BLOCKS:=2016}"
@@ -32,10 +33,11 @@ elements_rpc() {
         -rpcuser="${BITCOIN_RPCUSER}" "$@"
 }
 
-# Load elementsd wallet $1, creating it the first time. load_on_startup
-# makes elementsd reload it after its own restarts too; this still runs on
-# every boot for wallets loaded before that flag was set.
-ensure_elements_wallet() {
+# Load elementsd wallet $1 if there is one: it is never created here. A node's
+# assets are in its own CLN wallet; an elementsd wallet is only what is left
+# from before (or, on cln-swap, the one ember's faucet pays from).
+# load_on_startup makes elementsd reload it after its own restarts too.
+load_elements_wallet() {
     local wallet="$1" i
     for i in $(seq 1 30); do
         elements_rpc listwallets >/dev/null 2>&1 && break
@@ -48,8 +50,7 @@ ensure_elements_wallet() {
     if elements_rpc -named loadwallet filename="${wallet}" load_on_startup=true >/dev/null 2>&1; then
         echo "loaded elementsd wallet ${wallet}" >&2
     else
-        elements_rpc -named createwallet wallet_name="${wallet}" load_on_startup=true >/dev/null
-        echo "created elementsd wallet ${wallet}" >&2
+        echo "no elementsd wallet ${wallet} to load" >&2
     fi
 }
 
@@ -70,6 +71,12 @@ bitcoin-rpcport=${BITCOIN_RPCPORT}
 bitcoin-rpcuser=${BITCOIN_RPCUSER}
 bitcoin-rpcpassword=${BITCOIN_RPCPASSWORD}
 EOF
+
+# lightningd upgrades its database by itself only in a release version, which
+# a build of the fork's commit never is: without this, a node whose database is
+# from an older image refuses to start. An older image can't open an upgraded
+# database; `lightning-downgrade` (in this image) takes it back first.
+echo "database-upgrade=true" >> "${conf_file}"
 
 # How many blocks a peer that force-closes waits for its funds, i.e. how long
 # this node has to answer if it broadcast an old state. lightningd's default
@@ -165,17 +172,20 @@ fi
 # leg-1 route out of other assets' channels (`assetchan-listchannels`) -
 # without it a swap payment can be routed into a foreign-asset channel and
 # refused. It disables itself entirely when no assetchan-asset is set.
-# assetchan.py reuses this conf's bitcoin-rpc* creds for elementsd;
-# assetchan-elements-wallet names the elementsd wallet holding the node's
-# assets. Without it assetchan.py falls back to elementsd's default wallet,
-# which is shared by every node - never leave it unset on a user's node.
+# assetchan.py reuses this conf's bitcoin-rpc* creds for elementsd, which
+# broadcasts for it and holds no keys: assets are in CLN's own wallet, next to
+# the L-BTC that pays their fees.
+#
+# ASSETCHAN_ELEMENTS_WALLET names the elementsd wallet that held this node's
+# assets before that, if it had one. With ASSETCHAN_MIGRATE_WALLET=1 (ember's
+# scheduler sets it on users' nodes, whose wallet cln-<node-id> is theirs
+# alone) assetchan.py moves everything in it to CLN's wallet and unloads it
+# once it isn't needed. Never set it where the wallet is shared: cln-swap's is
+# the one ember's faucet pays from. `assetchan-migrate <asset> <amount>` moves
+# part of that one by hand.
 if [ -n "${ASSETCHAN_ASSETS}" ]; then
-    # Per-user nodes get their own elementsd wallet (ember's scheduler sets
-    # ASSETCHAN_ELEMENTS_WALLET=cln-<node-id>): it is the node's on-chain
-    # asset wallet - receive, send, and asset channel funding all go
-    # through it, since CLN's own wallet skips every non-L-BTC output.
     if [ -n "${ASSETCHAN_ELEMENTS_WALLET}" ]; then
-        ensure_elements_wallet "${ASSETCHAN_ELEMENTS_WALLET}"
+        load_elements_wallet "${ASSETCHAN_ELEMENTS_WALLET}"
     fi
     {
         echo "important-plugin=${PLUGIN_DIR}/assetchan.py"
@@ -185,8 +195,12 @@ if [ -n "${ASSETCHAN_ASSETS}" ]; then
             echo "assetchan-asset=${asset}"
         done
         IFS="${old_ifs}"
-        [ -n "${ASSETCHAN_ELEMENTS_WALLET}" ] && \
+        if [ -n "${ASSETCHAN_ELEMENTS_WALLET}" ]; then
             echo "assetchan-elements-wallet=${ASSETCHAN_ELEMENTS_WALLET}"
+            if [ "${ASSETCHAN_MIGRATE_WALLET}" = "1" ]; then
+                echo "assetchan-migrate-wallet"
+            fi
+        fi
     } >> "${conf_file}"
 fi
 
@@ -201,8 +215,8 @@ fi
 # The swap service (cln-swap) only: put into a channel a user opens to it
 # DUAL_FUND_MATCH_PERCENT percent of what the user puts in (100 = as much),
 # so both sides can pay straight away. L-BTC channels: the funder plugin
-# from this node's CLN wallet (match policy, no lease needed); asset
-# channels: assetchan.py from its elementsd wallet, in the channel's asset.
+# (match policy, no lease needed); asset channels: assetchan.py, in the
+# channel's asset. Both from this node's CLN wallet.
 # DUAL_FUND_MAX_SAT / DUAL_FUND_MAX_ASSET_UNITS cap one channel's share.
 case "${DUAL_FUND_MATCH_PERCENT}" in
     '' | *[!0-9]*) echo "DUAL_FUND_MATCH_PERCENT must be a number, got ${DUAL_FUND_MATCH_PERCENT@Q}" >&2; exit 1 ;;

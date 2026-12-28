@@ -245,10 +245,10 @@ impl Registry {
         Ok(())
     }
 
-    /// Bumps `last_active_at` to now. Called on every proxied CLN RPC (see
-    /// `node_proxy::NodeProxy::client_for`) — the only thing that counts as
-    /// "activity" for idle-shutdown purposes; `GetNodeInfo`/`ListNodes` do
-    /// not call this.
+    /// Bumps `last_active_at` to now, restarting the idle-shutdown clock.
+    /// Called on every proxied CLN RPC (see `NodeResolver::resolve`), when a
+    /// node is woken, and by `GetNodeInfo` while the node is starting.
+    /// `GetNodeInfo` for a node already up, and `ListNodes`, don't count.
     pub async fn touch_activity(&self, id: Uuid) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE nodes SET last_active_at = now() WHERE id = $1")
             .bind(id)
@@ -257,15 +257,17 @@ impl Registry {
         Ok(())
     }
 
-    /// Registry-recorded `running` nodes whose last activity predates
-    /// `cutoff` — what the idle reaper scales to 0. Leaves out nodes in the
-    /// middle of a catch-up sync.
-    pub async fn list_running_idle_since(
+    /// Nodes whose last activity predates `cutoff` — what the idle reaper
+    /// scales to 0. Includes `provisioning` ones: a node only becomes
+    /// `running` here when its app asks about it again, so one whose app was
+    /// closed while it started would otherwise stay up for good. Leaves out
+    /// nodes in the middle of a catch-up sync.
+    pub async fn list_idle_since(
         &self,
         cutoff: OffsetDateTime,
     ) -> Result<Vec<NodeRecord>, sqlx::Error> {
         sqlx::query_as::<_, NodeRecord>(
-            "SELECT * FROM nodes WHERE phase = 'running' AND last_active_at < $1
+            "SELECT * FROM nodes WHERE phase IN ('running', 'provisioning') AND last_active_at < $1
              AND (sync_until IS NULL OR sync_until < now())",
         )
         .bind(cutoff)
@@ -776,7 +778,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_running_idle_since_only_returns_running_nodes_past_cutoff() {
+    async fn list_idle_since_returns_started_nodes_past_cutoff() {
         let Some(database_url) = test_database_url() else {
             eprintln!("skipping: EMBER_TEST_DATABASE_URL not set");
             return;
@@ -784,51 +786,52 @@ mod tests {
         let registry = Registry::connect(&database_url).await.unwrap();
         registry.migrate().await.unwrap();
 
-        let stale_id = Uuid::new_v4();
-        let fresh_id = Uuid::new_v4();
-        registry
-            .insert(NewNode {
-                id: stale_id,
-                user_id: "user-stale",
-                namespace: "ember-nodes",
-                phase: "running",
-                grpc_addr: "cln-stale.ember-nodes.svc.cluster.local:19736",
-                cert_secret_ref: "cln-stale-certs",
-                auth_pubkey: &[0x04u8; 33],
-            })
-            .await
-            .unwrap();
-        registry
-            .insert(NewNode {
-                id: fresh_id,
-                user_id: "user-fresh",
-                namespace: "ember-nodes",
-                phase: "running",
-                grpc_addr: "cln-fresh.ember-nodes.svc.cluster.local:19736",
-                cert_secret_ref: "cln-fresh-certs",
-                auth_pubkey: &[0x05u8; 33],
-            })
-            .await
-            .unwrap();
-
-        // Backdate the stale node's activity - no public setter exists for
-        // an arbitrary timestamp, so reach into the row directly for this
-        // test's purposes only.
-        sqlx::query("UPDATE nodes SET last_active_at = now() - interval '1 hour' WHERE id = $1")
-            .bind(stale_id)
+        // (phase, hours since last use, idle)
+        let cases = [
+            ("running", 1, true),
+            ("running", 0, false),
+            // Its app was closed before the node was up.
+            ("provisioning", 1, true),
+            ("provisioning", 0, false),
+            ("stopped", 1, false),
+            ("failed", 1, false),
+        ];
+        let mut nodes = Vec::new();
+        for (i, (phase, hours, idle)) in cases.into_iter().enumerate() {
+            let id = Uuid::new_v4();
+            let mut auth_pubkey = [0x04u8; 33];
+            auth_pubkey[1..17].copy_from_slice(id.as_bytes());
+            registry
+                .insert(NewNode {
+                    id,
+                    user_id: "user-idle",
+                    namespace: "ember-nodes",
+                    phase,
+                    grpc_addr: "cln-idle.ember-nodes.svc.cluster.local:19736",
+                    cert_secret_ref: "cln-idle-certs",
+                    auth_pubkey: &auth_pubkey,
+                })
+                .await
+                .unwrap();
+            // No public setter exists for an arbitrary timestamp, so reach
+            // into the row directly for this test's purposes only.
+            sqlx::query(
+                "UPDATE nodes SET last_active_at = now() - make_interval(hours => $2) WHERE id = $1",
+            )
+            .bind(id)
+            .bind(hours)
             .execute(&registry.pool)
             .await
             .unwrap();
+            nodes.push((id, i, idle));
+        }
 
         let cutoff = OffsetDateTime::now_utc() - std::time::Duration::from_secs(60);
-        let idle = registry.list_running_idle_since(cutoff).await.unwrap();
-        let idle_ids: Vec<Uuid> = idle.iter().map(|n| n.id).collect();
-
-        assert!(idle_ids.contains(&stale_id));
-        assert!(!idle_ids.contains(&fresh_id));
-
-        registry.delete(stale_id).await.unwrap();
-        registry.delete(fresh_id).await.unwrap();
+        let listed = registry.list_idle_since(cutoff).await.unwrap();
+        for (id, i, idle) in nodes {
+            assert_eq!(listed.iter().any(|n| n.id == id), idle, "{:?}", cases[i]);
+            registry.delete(id).await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -909,17 +912,11 @@ mod tests {
         registry.set_phase(id, "running").await.unwrap();
         let idle = |list: Vec<NodeRecord>| list.iter().any(|n| n.id == id);
         let cutoff = OffsetDateTime::now_utc() - hours(1);
-        assert!(!idle(
-            registry.list_running_idle_since(cutoff).await.unwrap()
-        ));
+        assert!(!idle(registry.list_idle_since(cutoff).await.unwrap()));
         registry.extend_sync(id, hours(1)).await.unwrap();
-        assert!(!idle(
-            registry.list_running_idle_since(cutoff).await.unwrap()
-        ));
+        assert!(!idle(registry.list_idle_since(cutoff).await.unwrap()));
         registry.release_sync(id).await.unwrap();
-        assert!(idle(
-            registry.list_running_idle_since(cutoff).await.unwrap()
-        ));
+        assert!(idle(registry.list_idle_since(cutoff).await.unwrap()));
 
         // A failed attempt is retried only after `retry_after`...
         registry.set_phase(id, "stopped").await.unwrap();
