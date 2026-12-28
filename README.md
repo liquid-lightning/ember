@@ -105,7 +105,7 @@ tag. This builds CLN from source from a pinned fork commit (see the Dockerfile's
 header comment) and takes several minutes, not seconds:
 
 ```bash
-docker build -t ember/cln:liquid-evm-swap-94ca7a3-defbee7 infra/images/cln
+docker build -t ember/cln:liquid-evm-swap-95cd625-76e2d7a infra/images/cln
 ```
 
 Tag it to match ember-server's `CLN_IMAGE` and the swap node's image. It names the two commits pinned in `infra/images/cln/Dockerfile`:
@@ -207,14 +207,10 @@ channels: gossip says nothing about asset channels.
   its one node. Not needed until there's more than one permission level to scope.
 - CLN's channel state itself isn't recoverable from a mnemonic alone — only on-chain
   funds are. `RecoverNode` restores wallet key material, not channels.
-- `infra/images/cln` builds CLN from a pinned commit of a third-party fork
-  (`git@github.com:MarkCherepovskyi/lightning.git`, branch `master`) rather than an
-  upstream release tag — upstream Core Lightning has no Liquid/Elements chain support
-  at all (confirmed directly: `elementsproject/lightningd` rejects `--network=liquid-*`
-  outright). That same repo's `liquid-merged` branch was tried first and rejected:
-  its unrelated asset-channel work carried several independent, build- and
-  startup-breaking bugs in the one commit tested (down to a DB table a core wallet-init
-  path queries unconditionally on every startup, with no migration in that branch's
-  history to create it) — `master` has the Liquid chainparams support ember actually
-  needs without any of that. Upgrading/security-patching this image means re-vetting
-  against that fork's own history, not just bumping a version string.
+- `infra/images/cln` builds CLN from a pinned commit of our fork
+  (`https://github.com/liquid-lightning/lightning`) rather than an upstream release
+  tag — upstream Core Lightning has no Liquid/Elements chain support at all (confirmed
+  directly: `elementsproject/lightningd` rejects `--network=liquid-*` outright). Its
+  plugins come from a pinned commit of `https://github.com/liquid-lightning/cln-plugins`.
+  Upgrading/security-patching this image means merging upstream into that fork first,
+  not just bumping a version string.

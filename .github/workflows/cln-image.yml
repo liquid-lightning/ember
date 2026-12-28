@@ -12,7 +12,7 @@ name: CLN image
 # (bin/server/src/config.rs), plus :sha-<short>. Nodes don't pull a tag they
 # already have, so a published tag is never overwritten: change it there when
 # the image changes. For a change that leaves both pinned commits as they are,
-# add a suffix, e.g. liquid-evm-swap-5c8a825-defbee7-2.
+# add a suffix, e.g. liquid-evm-swap-95cd625-76e2d7a-2.
 on:
   pull_request:
     paths:
